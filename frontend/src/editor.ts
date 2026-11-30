@@ -1,7 +1,7 @@
 /**
  * The card's visual editor: the site, the title, the period shown first, each part, how tax and the bill's lines are
- * shown, the elements hidden, the items picked and the elements' colours, the height's rounding and how a scrolling
- * bill shows there is more.
+ * shown, the chart's soft maxes, the elements hidden, the items picked and the elements' colours, the height's
+ * rounding and how a scrolling bill shows there is more.
  * The height mode is set in YAML only.
  */
 import { LitElement, html, nothing } from "lit";
@@ -15,7 +15,7 @@ import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
 import { PERIODS } from "./periods";
 import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
-import { LINES, PARTS_SHOWN, POSITIVES, TAX_MODES, shows } from "./types";
+import { LINES, PARTS_SHOWN, POSITIVES, SOFT_MAXES, TAX_MODES, shows } from "./types";
 import type { Site, UtilityCostCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -46,6 +46,13 @@ function schema(site: Site | undefined, config: UtilityCostCardConfig, text: (ke
         select("tax", TAX_MODES, "editor.tax_"),
         // Which side counts up matters only on a site that has income.
         ...(site?.elements.some((element) => element.income) ? [select("positive", POSITIVES, "editor.positive_")] : []),
+        // The chart's scales, which a card without the chart, or without its line, has no use for.
+        ...(shows(config, "show_chart")
+            ? [...(shows(config, "show_usage") ? ["consumption_soft_max"] : []), "cost_soft_max"].map((name) => ({
+                  name,
+                  selector: { number: { min: 0, step: "any", mode: "box" } },
+              }))
+            : []),
         // The bill's own setting, which a card without the bill has no use for.
         ...(shows(config, "show_bill") ? [select("lines", LINES, "editor.lines_")] : []),
         // Named by the site, so they are offered once the site has been read.
@@ -164,6 +171,12 @@ export class UtilityCostCardEditor extends LitElement {
         }
         for (const key of ["title", "period", "site"]) {
             if (!config[key]) {
+                delete config[key];
+            }
+        }
+        // An emptied field or a zero is no soft max at all.
+        for (const key of SOFT_MAXES) {
+            if (!(Number(config[key]) > 0)) {
                 delete config[key];
             }
         }

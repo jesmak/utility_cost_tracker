@@ -46,7 +46,13 @@ export interface UtilityCostCardConfig extends LovelaceCardConfig, RowStepConfig
     picked_items?: string[];
     /** Colours for elements, by their ids: Home Assistant's named colours or any CSS colours. Others keep the theme's. */
     colors?: Record<string, string>;
+    /** The least the consumption line's scale reaches, per hour in the line's unit (kW for kWh). Higher use grows it. */
+    consumption_soft_max?: number;
+    /** The least the cost scale reaches, per hour in the currency, times the hours of a bar. Higher costs grow it. */
+    cost_soft_max?: number;
 }
+
+export const SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"] as const;
 
 export function shows(config: UtilityCostCardConfig | undefined, part: Part): boolean {
     return config?.[part] ?? PARTS_SHOWN[part];

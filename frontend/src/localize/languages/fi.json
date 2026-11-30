@@ -9,6 +9,7 @@
         "invalid_period": "Virheellinen period. Sen on oltava hour, day, week, month tai year.",
         "invalid_tax": "Virheellinen tax. Sen on oltava included, separate tai none.",
         "invalid_lines": "Virheellinen lines. Sen on oltava all, picked tai none.",
+        "invalid_soft_max": "Virheellinen asteikon vähimmäiskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
         "no_site": "Valitse kohde kortin asetuksista",
         "not_found": "Kohdetta ei löytynyt. Se on ehkä poistettu, tai sitä ei ole ladattu.",
         "unavailable": "Kohteen kulut eivät ole juuri nyt saatavilla"
@@ -81,6 +82,10 @@
         "positive_helper": "Toinen puoli vähennetään summasta ja piirretään kaavioon nollan alle",
         "positive_costs": "Kulut",
         "positive_income": "Tulot",
+        "consumption_soft_max": "Kulutuksen asteikko vähintään",
+        "consumption_soft_max_helper": "Tunnissa, kWh-energialle kW. Suurempi kulutus kasvattaa asteikkoa.",
+        "cost_soft_max": "Kustannusten asteikko vähintään",
+        "cost_soft_max_helper": "Tunnissa. Tunnin pylväs saa tämän sellaisenaan, vuorokauden pylväs 24-kertaisena ja viikon pylväs 168-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
         "lines": "Laskun rivit",
         "lines_all": "Kaikki",
         "lines_picked": "Vain eritellyt",

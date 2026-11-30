@@ -1,4 +1,4 @@
-/*! utility-cost-card 1.1.0 | MIT License */
+/*! utility-cost-card 1.2.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -597,7 +597,7 @@ function r5(r6) {
 }
 
 // src/const.ts
-var CARD_VERSION = "1.1.0";
+var CARD_VERSION = "1.2.0";
 var DOMAIN = "utility_cost_tracker";
 var DEFAULT_SCROLL_INDICATOR = "both";
 var REFRESH_MS = 6e4;
@@ -1184,6 +1184,7 @@ var en_default = {
     invalid_period: "Invalid period. It must be hour, day, week, month or year.",
     invalid_tax: "Invalid tax. It must be included, separate or none.",
     invalid_lines: "Invalid lines. It must be all, picked or none.",
+    invalid_soft_max: "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
     no_site: "Choose a site in the card's settings",
     not_found: "The site wasn't found. It may have been removed, or it isn't loaded.",
     unavailable: "The site's costs are not available right now"
@@ -1256,6 +1257,10 @@ var en_default = {
     positive_helper: "The other side is subtracted from the total and drawn under zero in the chart",
     positive_costs: "Costs",
     positive_income: "Income",
+    consumption_soft_max: "Consumption scale at least",
+    consumption_soft_max_helper: "Per hour, in kW for energy in kWh. Higher use grows the scale.",
+    cost_soft_max: "Cost scale at least",
+    cost_soft_max_helper: "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a week long 168 times. Higher costs grow the scale.",
     lines: "The bill's lines",
     lines_all: "All",
     lines_picked: "Only the picked ones",
@@ -1289,6 +1294,7 @@ var fi_default = {
     invalid_period: "Virheellinen period. Sen on oltava hour, day, week, month tai year.",
     invalid_tax: "Virheellinen tax. Sen on oltava included, separate tai none.",
     invalid_lines: "Virheellinen lines. Sen on oltava all, picked tai none.",
+    invalid_soft_max: "Virheellinen asteikon v\xE4himm\xE4iskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
     no_site: "Valitse kohde kortin asetuksista",
     not_found: "Kohdetta ei l\xF6ytynyt. Se on ehk\xE4 poistettu, tai sit\xE4 ei ole ladattu.",
     unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla"
@@ -1361,6 +1367,10 @@ var fi_default = {
     positive_helper: "Toinen puoli v\xE4hennet\xE4\xE4n summasta ja piirret\xE4\xE4n kaavioon nollan alle",
     positive_costs: "Kulut",
     positive_income: "Tulot",
+    consumption_soft_max: "Kulutuksen asteikko v\xE4hint\xE4\xE4n",
+    consumption_soft_max_helper: "Tunnissa, kWh-energialle kW. Suurempi kulutus kasvattaa asteikkoa.",
+    cost_soft_max: "Kustannusten asteikko v\xE4hint\xE4\xE4n",
+    cost_soft_max_helper: "Tunnissa. Tunnin pylv\xE4s saa t\xE4m\xE4n sellaisenaan, vuorokauden pylv\xE4s 24-kertaisena ja viikon pylv\xE4s 168-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
     lines: "Laskun rivit",
     lines_all: "Kaikki",
     lines_picked: "Vain eritellyt",
@@ -1531,6 +1541,7 @@ var PARTS_SHOWN = {
   show_bill: true,
   show_legend: true
 };
+var SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"];
 function shows(config, part) {
   return config?.[part] ?? PARTS_SHOWN[part];
 }
@@ -1557,6 +1568,11 @@ function schema(site, config, text) {
     select("tax", TAX_MODES, "editor.tax_"),
     // Which side counts up matters only on a site that has income.
     ...site?.elements.some((element) => element.income) ? [select("positive", POSITIVES, "editor.positive_")] : [],
+    // The chart's scales, which a card without the chart, or without its line, has no use for.
+    ...shows(config, "show_chart") ? [...shows(config, "show_usage") ? ["consumption_soft_max"] : [], "cost_soft_max"].map((name) => ({
+      name,
+      selector: { number: { min: 0, step: "any", mode: "box" } }
+    })) : [],
     // The bill's own setting, which a card without the bill has no use for.
     ...shows(config, "show_bill") ? [select("lines", LINES, "editor.lines_")] : [],
     // Named by the site, so they are offered once the site has been read.
@@ -1662,6 +1678,11 @@ var UtilityCostCardEditor = class extends i4 {
         delete config[key];
       }
     }
+    for (const key of SOFT_MAXES) {
+      if (!(Number(config[key]) > 0)) {
+        delete config[key];
+      }
+    }
     for (const key of ["hidden_elements", "picked_items"]) {
       if (!config[key]?.length) {
         delete config[key];
@@ -1740,6 +1761,7 @@ function twoSided(top, bottom) {
   const below = Math.max(Math.ceil(bottom / step2 - 1e-9), 1);
   return { step: step2, steps: Math.max(above + below, 2), below };
 }
+var BAR_HOURS = { hour: 1, day: 24, week: 168 };
 var PADDING = 16;
 var GAP = 12;
 var HEADER_HEIGHT = 24;
@@ -1810,6 +1832,9 @@ var UtilityCostCard = class extends i4 {
     }
     if (config.lines != null && !LINES.includes(config.lines)) {
       throw fail("invalid_lines");
+    }
+    if (SOFT_MAXES.some((key) => config[key] != null && !(Number.isFinite(config[key]) && config[key] > 0))) {
+      throw fail("invalid_soft_max");
     }
     if (config.site !== this.config?.site) {
       this.site = void 0;
@@ -2235,9 +2260,11 @@ var UtilityCostCard = class extends i4 {
     const most = Math.max(...rates.map((point) => point.rate), 0);
     const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
     const hovered = this.hovered === void 0 ? void 0 : columns[this.hovered];
-    const cost = twoSided(top, bottom);
+    const costFloor = (this.config?.cost_soft_max ?? 0) * BAR_HOURS[part];
+    const rateFloor = this.config?.consumption_soft_max ?? 0;
+    const cost = twoSided(Math.max(top, costFloor), bottom);
     const above = cost.steps - cost.below;
-    const rate = { step: niceUp(most / Math.max(above, 1)), steps: above };
+    const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)), steps: above };
     const ticks = Array.from({ length: cost.steps }, (_2, index) => above - index);
     const at = (tick) => (tick + cost.below) / cost.steps * 100;
     const costTop = cost.step * cost.steps || 1;

@@ -9,6 +9,7 @@
         "invalid_period": "Invalid period. It must be hour, day, week, month or year.",
         "invalid_tax": "Invalid tax. It must be included, separate or none.",
         "invalid_lines": "Invalid lines. It must be all, picked or none.",
+        "invalid_soft_max": "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
         "no_site": "Choose a site in the card's settings",
         "not_found": "The site wasn't found. It may have been removed, or it isn't loaded.",
         "unavailable": "The site's costs are not available right now"
@@ -81,6 +82,10 @@
         "positive_helper": "The other side is subtracted from the total and drawn under zero in the chart",
         "positive_costs": "Costs",
         "positive_income": "Income",
+        "consumption_soft_max": "Consumption scale at least",
+        "consumption_soft_max_helper": "Per hour, in kW for energy in kWh. Higher use grows the scale.",
+        "cost_soft_max": "Cost scale at least",
+        "cost_soft_max_helper": "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a week long 168 times. Higher costs grow the scale.",
         "lines": "The bill's lines",
         "lines_all": "All",
         "lines_picked": "Only the picked ones",

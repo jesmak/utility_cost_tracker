@@ -388,6 +388,58 @@ describe("the card", () => {
         expect(all(await card({ show_estimate: false, show_usage: false }), ".usage-line")).toHaveLength(0);
     });
 
+    it("takes a soft max as the least its scales reach, the cost's per hour times a bar's hours", async () => {
+        // 0.2 kW in the month's first day, and nothing has cost anything.
+        const used = consumed(4.8);
+        const scales = async (config: Record<string, unknown>) => {
+            const element = await card({ show_estimate: false, ...config }, used);
+            return [...rows(element, ".scale.cost"), ...rows(element, ".scale.rate")];
+        };
+        // Under what was used, it changes nothing.
+        expect(await scales({ consumption_soft_max: 0.1 })).toEqual(["€", "kW 0.2 0.1"]);
+        expect(await scales({ consumption_soft_max: 1 })).toEqual(["€", "kW 1 0.5"]);
+        // A month's bars are days, so 0.5 an hour is 12 a bar, in three steps of 5, which the line's scale shares.
+        expect(await scales({ cost_soft_max: 0.5, consumption_soft_max: 1 })).toEqual(["€ 15 10 5", "kW 1.5 1 0.5"]);
+        // A day's bars are hours, so 0.5 a bar. A year's are weeks, so 84 a bar, in two steps of 50.
+        expect((await scales({ cost_soft_max: 0.5, period: "day" }))[0]).toBe("€ 0.6 0.4 0.2");
+        const yearly: HomeAssistant = {
+            ...used,
+            callWS: async <T>(message: Record<string, unknown>) => {
+                const answer = await used.callWS!<Record<string, unknown>>(message);
+                return (
+                    message.type === "utility_cost_tracker/site"
+                        ? { ...answer, periods: { ...(answer.periods as object), year: { start: "", consumption: 0, items: {} } } }
+                        : answer
+                ) as T;
+            },
+        };
+        const year = await card({ show_estimate: false, cost_soft_max: 0.5, period: "year" }, yearly);
+        expect(rows(year, ".scale.cost")).toEqual(["€ 100 50"]);
+    });
+
+    it("keeps a bar's amount in the decimals of what it cost, whatever the soft max", async () => {
+        // A cent before tax in the month's first day.
+        const cheap: HomeAssistant = {
+            ...hass(),
+            callWS: async <T>(message: Record<string, unknown>) =>
+                (message.type === "utility_cost_tracker/site"
+                    ? site()
+                    : {
+                          "utility_cost_tracker:home_spot_cost": [
+                              {
+                                  start: Date.parse(message.start_time as string),
+                                  end: Date.parse(message.start_time as string) + 1,
+                                  change: 0.01,
+                              },
+                          ],
+                      }) as T,
+        };
+        const label = async (config: Record<string, unknown>) =>
+            all(await card({ show_estimate: false, ...config }, cheap), ".column")[0].getAttribute("aria-label");
+        expect(await label({})).toMatch(/ €0\.010$/);
+        expect(await label({ cost_soft_max: 10 })).toMatch(/ €0\.010$/);
+    });
+
     it("asks for a site when it has none, and says when the site is gone", async () => {
         const asked: Asked[] = [];
         const empty = await card({ site: undefined }, hass(asked));
@@ -404,7 +456,16 @@ describe("the card", () => {
 
     it("refuses settings it can't use", () => {
         const element = document.createElement("utility-cost-card") as UtilityCostCard;
-        for (const config of [{ period: "decade" }, { tax: "some" }, { lines: "few" }, { row_step: "third" }, { height: -1 }]) {
+        for (const config of [
+            { period: "decade" },
+            { tax: "some" },
+            { lines: "few" },
+            { row_step: "third" },
+            { height: -1 },
+            { cost_soft_max: 0 },
+            { cost_soft_max: Infinity },
+            { consumption_soft_max: "1" },
+        ]) {
             expect(() => element.setConfig({ type: "custom:utility-cost-card", ...config } as never)).toThrow();
         }
     });

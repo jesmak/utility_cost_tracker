@@ -24,7 +24,7 @@ import { browserLanguage, translate } from "./localize/localize";
 import { PARTS, PERIODS, periodStart, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
-import { LINES, TAX_MODES, shows } from "./types";
+import { LINES, SOFT_MAXES, TAX_MODES, shows } from "./types";
 import type { Site, UtilityCostCardConfig } from "./types";
 
 const HOUR_MS = 3_600_000;
@@ -72,6 +72,9 @@ function twoSided(top: number, bottom: number): { step: number; steps: number; b
     const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
     return { step, steps: Math.max(above + below, 2), below };
 }
+
+/** A bar's length in hours, roughly, which is close enough for a soft max. */
+const BAR_HOURS = { hour: 1, day: 24, week: 168 } as const;
 
 const PADDING = 16;
 const GAP = 12;
@@ -174,6 +177,9 @@ export class UtilityCostCard extends LitElement {
         }
         if (config.lines != null && !LINES.includes(config.lines)) {
             throw fail("invalid_lines");
+        }
+        if (SOFT_MAXES.some((key) => config[key] != null && !(Number.isFinite(config[key]) && config[key]! > 0))) {
+            throw fail("invalid_soft_max");
         }
         if (config.site !== this.config?.site) {
             this.site = undefined;
@@ -698,10 +704,13 @@ export class UtilityCostCard extends LitElement {
         const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
         const hovered = this.hovered === undefined ? undefined : columns[this.hovered];
         // Both scales have the same steps, so one set of lines across the chart serves the bars and the line. The line's
-        // starts at zero, so it has only the steps over it.
-        const cost = twoSided(top, bottom);
+        // starts at zero, so it has only the steps over it. A soft max is a floor for a scale, so small amounts look
+        // small. Both are per hour, and the cost's is counted for a bar's hours.
+        const costFloor = (this.config?.cost_soft_max ?? 0) * BAR_HOURS[part];
+        const rateFloor = this.config?.consumption_soft_max ?? 0;
+        const cost = twoSided(Math.max(top, costFloor), bottom);
         const above = cost.steps - cost.below;
-        const rate = { step: niceUp(most / Math.max(above, 1)), steps: above };
+        const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)), steps: above };
         // In steps from zero, the highest first. The lowest is the chart's bottom edge, which has a line of its own.
         const ticks = Array.from({ length: cost.steps }, (_, index) => above - index);
         const at = (tick: number) => ((tick + cost.below) / cost.steps) * 100;
