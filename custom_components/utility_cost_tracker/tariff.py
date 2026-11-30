@@ -1,8 +1,10 @@
 """The bill's arithmetic, free of Home Assistant: prices, time windows, periods, and the running totals of a site.
 
 A site's bill is made of cost elements, each with a tax rate, and each element of items: unit prices (a price per unit
-of consumption) or fixed fees. Every amount is kept before tax, per item and per followed period, with the tax on it at
-the rate in force when it was counted, so a changed rate doesn't rewrite what was already counted.
+of consumption) or fixed fees. An element can be income instead of a cost, such as produced energy sold to the grid.
+Its amounts are kept positive like any other's, and the site's totals subtract them. Every amount is kept before tax,
+per item and per followed period, with the tax on it at the rate in force when it was counted, so a changed rate
+doesn't rewrite what was already counted.
 """
 
 from __future__ import annotations
@@ -102,6 +104,7 @@ class Item:
 class Element:
     element_id: str
     tax: float = 0.0
+    income: bool = False
 
 
 @dataclass(frozen=True)
@@ -285,20 +288,26 @@ class Ledger:
                 "tax": tax,
                 "total": sum(items[item.item_id] for item in members) + tax,
             }
-        tax = sum(values["tax"] for values in elements.values())
-        total = sum(values["total"] for values in elements.values())
+        signs = {element.element_id: -1 if element.income else 1 for element in self.site.elements}
+        tax = sum(signs[element_id] * values["tax"] for element_id, values in elements.items())
+        total = sum(signs[element_id] * values["total"] for element_id, values in elements.items())
         return Totals(items=items, elements=elements, tax=tax, total=total)
 
     def current_prices(self, moment: datetime, sensor_prices: Callable[[Item], float | None]) -> dict[str, float | None]:
-        """The price per unit of the site's own meter now, with tax, per element and as "total", in the currency.
+        """The price per unit now, with tax, per element and as "total", in the currency.
 
-        An element whose price can't be known (a sensor without a price yet) is None, and so is the total then.
+        A cost element's price is that of the site's own meter. An income element's is what it pays per unit of the
+        meters its items read, as those are usually a meter of their own, and it is left out of the total, which is what
+        the site's own meter costs. An element whose price can't be known (a sensor without a price yet) is None, and so
+        is the total when it is a cost element.
         """
         prices: dict[str, float | None] = {}
         for element in self.site.elements:
             price: float | None = 0.0
             for item in self.site.items:
-                if item.element_id != element.element_id or item.kind not in UNIT_KINDS or item.consumption_entity:
+                if item.element_id != element.element_id or item.kind not in UNIT_KINDS:
+                    continue
+                if item.consumption_entity and not element.income:
                     continue
                 if not self.site.applies(item, moment):
                     continue
@@ -307,9 +316,9 @@ class Ledger:
                     price = None
                     continue
                 unit = self.site.before_tax(item, entered) * (1 + self.site.tax_rate(item))
-                price += unit * self.site.factor * item.factor
+                price += unit * self.site.consumption_factor(item)
             prices[element.element_id] = price
-        values = list(prices.values())
+        values = [prices[element.element_id] for element in self.site.elements if not element.income]
         prices["total"] = None if None in values else sum(value for value in values if value is not None)
         return prices
 

@@ -336,3 +336,62 @@ def test_consumption_of_a_period_no_longer_followed_is_dropped_from_storage() ->
     fewer = Ledger(Site(consumption_entity=METER, periods=("day",), elements=ledger.site.elements, items=ledger.site.items))
     fewer.load(ledger.dump(), ["energy"])
     assert fewer.used == pytest.approx({"day": 1})
+
+
+EXPORT = "sensor.export"
+
+
+def test_income_is_kept_positive_and_subtracted_from_the_site_s_totals() -> None:
+    # A household sells untaxed, so the sold energy's element has no tax, while the bought energy's has.
+    bought = Item("bought", "energy", KIND_CONSTANT, price=0.10)
+    sold = Item("sold", "sold", KIND_SENSOR, price_entity="sensor.spot", addend=-0.01, consumption_entity=EXPORT)
+    fee = Item("fee", "sold", KIND_FIXED_FEE, price=2.0, fee_period="month")
+    ledger = Ledger(site(bought, sold, fee, elements=(Element("energy", 25.5), Element("sold", 0.0, income=True))))
+    ledger.roll(at(2026, 6, 10, 12))
+    readings(ledger, (at(2026, 6, 10, 12), 100), (at(2026, 6, 10, 13), 110))
+    ledger.read(EXPORT, 500, at(2026, 6, 10, 12), lambda item: 0.05)
+    ledger.read(EXPORT, 530, at(2026, 6, 10, 13), lambda item: 0.05)
+
+    month = ledger.totals("month")
+    assert month.items["sold"] == pytest.approx(30 * 0.04)
+    assert month.elements["sold"]["total"] == pytest.approx(30 * 0.04 + 2.0)
+    assert month.elements["energy"]["total"] == pytest.approx(10 * 0.10 * 1.255)
+    assert month.total == pytest.approx(10 * 0.10 * 1.255 - 30 * 0.04 - 2.0)
+    assert month.tax == pytest.approx(10 * 0.10 * 0.255)
+
+
+def test_income_s_tax_is_subtracted_from_the_site_s_tax() -> None:
+    bought = Item("bought", "energy", KIND_CONSTANT, price=0.10)
+    sold = Item("sold", "sold", KIND_CONSTANT, price=0.05, consumption_entity=EXPORT)
+    ledger = Ledger(site(bought, sold, elements=(Element("energy", 25.5), Element("sold", 25.5, income=True))))
+    readings(ledger, (at(2026, 6, 10, 12), 100), (at(2026, 6, 10, 13), 110))
+    ledger.read(EXPORT, 500, at(2026, 6, 10, 12), no_sensor)
+    ledger.read(EXPORT, 520, at(2026, 6, 10, 13), no_sensor)
+    day = ledger.totals("day")
+    assert day.elements["sold"]["tax"] == pytest.approx(20 * 0.05 * 0.255)
+    assert day.tax == pytest.approx(10 * 0.10 * 0.255 - 20 * 0.05 * 0.255)
+
+
+def test_an_income_element_s_price_is_what_it_pays_per_unit_of_its_own_meter_and_stays_out_of_the_total() -> None:
+    bought = Item("bought", "energy", KIND_CONSTANT, price=0.10)
+    sold = Item("sold", "sold", KIND_SENSOR, price_entity="sensor.spot", addend=-0.01, consumption_entity=EXPORT)
+    ledger = Ledger(site(bought, sold, elements=(Element("energy", 0.0), Element("sold", 0.0, income=True))))
+    prices = ledger.current_prices(at(2026, 6, 10, 12), lambda item: 0.05)
+    assert prices["sold"] == pytest.approx(0.04)
+    assert prices["total"] == pytest.approx(0.10)
+    # An income element without a price yet leaves the site's own price known.
+    assert ledger.current_prices(at(2026, 6, 10, 12), no_sensor)["total"] == pytest.approx(0.10)
+
+
+def test_a_production_site_reads_the_sold_energy_from_its_own_meter() -> None:
+    # The site's meter is the export meter, so the income's items and the production transfer read it without one of
+    # their own, and the transfer is the site's price now.
+    sold = Item("sold", "sold", KIND_CONSTANT, price=0.04)
+    transfer = Item("transfer", "transfer", KIND_CONSTANT, price=0.005)
+    ledger = Ledger(site(sold, transfer, elements=(Element("sold", 0.0, income=True), Element("transfer", 25.5))))
+    readings(ledger, (at(2026, 6, 10, 12), 500), (at(2026, 6, 10, 13), 540))
+    day = ledger.totals("day")
+    assert day.total == pytest.approx(40 * 0.005 * 1.255 - 40 * 0.04)
+    prices = ledger.current_prices(at(2026, 6, 10, 13), no_sensor)
+    assert prices["sold"] == pytest.approx(0.04)
+    assert prices["total"] == pytest.approx(0.005 * 1.255)

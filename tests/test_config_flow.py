@@ -51,8 +51,8 @@ async def test_a_site_starts_with_its_utility_s_elements_in_the_user_s_language(
     }
     entry = result["result"]
     assert sorted((sub.subentry_type, sub.title, dict(sub.data)) for sub in entry.subentries.values()) == [
-        ("element", "Energia", {"tax": 0}),
-        ("element", "Siirto", {"tax": 0}),
+        ("element", "Energia", {"tax": 0, "income": False}),
+        ("element", "Siirto", {"tax": 0, "income": False}),
     ]
 
 
@@ -97,9 +97,9 @@ async def test_an_item_needs_an_element(hass: HomeAssistant) -> None:
 async def test_an_element(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     result = await hass.config_entries.subentries.async_init((entry.entry_id, "element"), context={"source": SOURCE_USER})
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Water", "tax": 10})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Water", "tax": 10, "income": False})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert created(entry, "Water") == {"tax": 10}
+    assert created(entry, "Water") == {"tax": 10, "income": False}
 
 
 async def test_a_sensor_item_that_includes_the_tax(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -189,3 +189,25 @@ async def test_hundredths_need_a_symbol(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {**SITE, "hundredth_symbol": " "})
     assert result["errors"] == {"hundredth_symbol": "no_symbol"}
+
+
+async def test_electricity_production_starts_with_sold_energy_as_income_and_its_transfer_as_a_cost(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {**SITE, "utility": "electricity_production"})
+    assert sorted((sub.title, dict(sub.data)) for sub in result["result"].subentries.values()) == [
+        ("Production transfer", {"tax": 0, "income": False}),
+        ("Sold energy", {"tax": 0, "income": True}),
+    ]
+
+
+async def test_an_element_can_be_made_income_and_back(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.subentries.async_init((entry.entry_id, "element"), context={"source": SOURCE_USER})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Sold energy", "tax": 0, "income": True})
+    assert created(entry, "Sold energy") == {"tax": 0, "income": True}
+    subentry = next(sub for sub in entry.subentries.values() if sub.title == "Sold energy")
+    result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Sold energy", "tax": 0, "income": False})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert created(entry, "Sold energy") == {"tax": 0, "income": False}

@@ -56,7 +56,12 @@ async def ws_site(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
             # How many of the price unit make one of the currency.
             "price_scale": round(1 / site.scale),
             "elements": [
-                {"id": element.element_id, "name": entry.subentries[element.element_id].title, "tax": element.tax}
+                {
+                    "id": element.element_id,
+                    "name": entry.subentries[element.element_id].title,
+                    "tax": element.tax,
+                    "income": element.income,
+                }
                 for element in site.elements
             ],
             "items": [

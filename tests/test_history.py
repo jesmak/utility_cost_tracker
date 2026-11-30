@@ -137,7 +137,10 @@ async def test_the_card_reads_a_site_over_the_websocket(
     await client.send_json_auto_id({"type": "utility_cost_tracker/site", "entry_id": entry.entry_id})
     site = (await client.receive_json())["result"]
     assert (site["name"], site["currency"], site["unit"], site["price_unit"]) == ("Example home", "EUR", "kWh", "c/kWh")
-    assert site["elements"] == [{"id": "energy", "name": "Energy", "tax": 25.5}, {"id": "transfer", "name": "Transfer", "tax": 25.5}]
+    assert site["elements"] == [
+        {"id": "energy", "name": "Energy", "tax": 25.5, "income": False},
+        {"id": "transfer", "name": "Transfer", "tax": 25.5, "income": False},
+    ]
     assert [(item["id"], item["element"], item["kind"], item["fee_period"]) for item in site["items"]] == [
         ("spot", "energy", "sensor", None),
         ("margin", "energy", "constant", None),

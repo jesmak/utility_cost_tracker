@@ -23,6 +23,7 @@ from .const import (
     CONF_FEE_PERIOD,
     CONF_HUNDREDTH_SYMBOL,
     CONF_INCLUDES_TAX,
+    CONF_INCOME,
     CONF_KIND,
     CONF_MONTHS,
     CONF_MULTIPLIER,
@@ -75,7 +76,7 @@ def window_of(data: dict[str, Any] | None) -> Window | None:
 
 def site_of(entry: ConfigEntry) -> Site:
     elements = tuple(
-        Element(subentry.subentry_id, float(subentry.data.get(CONF_TAX, 0)))
+        Element(subentry.subentry_id, float(subentry.data.get(CONF_TAX, 0)), bool(subentry.data.get(CONF_INCOME, False)))
         for subentry in entry.subentries.values()
         if subentry.subentry_type == SUBENTRY_ELEMENT
     )

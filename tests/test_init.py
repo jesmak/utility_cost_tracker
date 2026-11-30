@@ -171,3 +171,29 @@ async def test_the_price_unit_comes_from_the_meter_when_the_site_was_saved_witho
     await setup(hass, entry)
     entity_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_price")
     assert hass.states.get(entity_id).attributes["unit_of_measurement"] == "EUR/kWh"
+
+
+async def test_an_income_element_s_sensors_show_it_positive_and_as_a_cost_negative(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(datetime(2026, 11, 25, 12, 0, tzinfo=TZ))
+    hass.states.async_set(SPOT, "0.2")
+    await meter(hass, 1000)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_subentry(entry, entry.subentries["energy"], data={"tax": 25.5, "income": True})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await meter(hass, 1002)
+
+    id_ = entry.entry_id
+    income = (2 * 20 + 2 * 0.5) * 0.01
+    assert sensor(hass, f"{id_}_energy_usage_day") == pytest.approx(income)
+    registry = er.async_get(hass)
+    state = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_energy_total_day"))
+    assert state.attributes["as_cost"] == pytest.approx(-income * 1.255)
+    spot = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_spot_day"))
+    assert spot.attributes["as_cost"] == pytest.approx(-2 * 20 * 0.01)
+    # A cost element's sensors have no such attribute.
+    transfer = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_transfer_total_day"))
+    assert "as_cost" not in transfer.attributes
+    assert sensor(hass, f"{id_}_total_day") == pytest.approx((0.08 - income) * 1.255)

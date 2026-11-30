@@ -39,6 +39,7 @@ from .const import (
     CONF_FEE_PERIOD,
     CONF_HUNDREDTH_SYMBOL,
     CONF_INCLUDES_TAX,
+    CONF_INCOME,
     CONF_KIND,
     CONF_MONTHS,
     CONF_MULTIPLIER,
@@ -142,8 +143,10 @@ class UtilityCostConfigFlow(ConfigFlow, domain=DOMAIN):
         names = await async_get_translations(self.hass, self.hass.config.language, "selector", {DOMAIN})
         prefix = f"component.{DOMAIN}.selector.default_element.options."
         return [
-            ConfigSubentryData(subentry_type=SUBENTRY_ELEMENT, title=names.get(prefix + key, key), data={CONF_TAX: 0}, unique_id=None)
-            for key in UTILITIES[utility]
+            ConfigSubentryData(
+                subentry_type=SUBENTRY_ELEMENT, title=names.get(prefix + key, key), data={CONF_TAX: 0, CONF_INCOME: income}, unique_id=None
+            )
+            for key, income in UTILITIES[utility]
         ]
 
     @classmethod
@@ -155,15 +158,13 @@ class UtilityCostConfigFlow(ConfigFlow, domain=DOMAIN):
 class ElementSubentryFlow(ConfigSubentryFlow):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if user_input is not None:
-            return self.async_create_entry(title=user_input[CONF_NAME], data={CONF_TAX: user_input[CONF_TAX]})
+            return self.async_create_entry(title=user_input[CONF_NAME], data=self._data(user_input))
         return self.async_show_form(step_id="user", data_schema=self._schema({}))
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
         if user_input is not None:
-            return self.async_update_and_abort(
-                self._get_entry(), subentry, title=user_input[CONF_NAME], data={CONF_TAX: user_input[CONF_TAX]}
-            )
+            return self.async_update_and_abort(self._get_entry(), subentry, title=user_input[CONF_NAME], data=self._data(user_input))
         return self.async_show_form(step_id="reconfigure", data_schema=self._schema({CONF_NAME: subentry.title, **subentry.data}))
 
     def _schema(self, defaults: dict[str, Any]) -> vol.Schema:
@@ -171,8 +172,12 @@ class ElementSubentryFlow(ConfigSubentryFlow):
             {
                 vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "")): TextSelector(),
                 vol.Required(CONF_TAX, default=defaults.get(CONF_TAX, 0)): TAX,
+                vol.Required(CONF_INCOME, default=defaults.get(CONF_INCOME, False)): BooleanSelector(),
             }
         )
+
+    def _data(self, user_input: dict[str, Any]) -> dict[str, Any]:
+        return {CONF_TAX: user_input[CONF_TAX], CONF_INCOME: user_input[CONF_INCOME]}
 
 
 class ItemSubentryFlow(ConfigSubentryFlow):
