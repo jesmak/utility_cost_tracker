@@ -1,4 +1,4 @@
-/*! utility-cost-card 1.0.0 | MIT License */
+/*! utility-cost-card 1.1.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -597,7 +597,7 @@ function r5(r6) {
 }
 
 // src/const.ts
-var CARD_VERSION = "1.0.0";
+var CARD_VERSION = "1.1.0";
 var DOMAIN = "utility_cost_tracker";
 var DEFAULT_SCROLL_INDICATOR = "both";
 var REFRESH_MS = 6e4;
