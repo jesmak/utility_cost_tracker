@@ -7,6 +7,10 @@ import type { RowStepConfig } from "./rows";
 export type TaxMode = "included" | "separate" | "none";
 export const TAX_MODES: TaxMode[] = ["included", "separate", "none"];
 
+/** Which side of the bill counts up: the costs, or the income. */
+export type Positive = "costs" | "income";
+export const POSITIVES: Positive[] = ["costs", "income"];
+
 /** Which of the bill's lines are shown under their elements: every item, only the picked ones, or none. */
 export type Lines = "all" | "picked" | "none";
 export const LINES: Lines[] = ["all", "picked", "none"];
@@ -33,6 +37,8 @@ export interface UtilityCostCardConfig extends LovelaceCardConfig, RowStepConfig
     /** The period shown first. The month when left out, or the site's longest when it doesn't follow months. */
     period?: Period;
     tax?: TaxMode;
+    /** Which side counts up. Income on a site that produces, costs elsewhere, when left out. */
+    positive?: Positive;
     lines?: Lines;
     /** Elements left out of the card, and so of its total, chart and estimate, by their ids. */
     hidden_elements?: string[];
@@ -57,6 +63,8 @@ export interface SiteElement {
     name: string;
     /** The tax rate in percent. */
     tax: number;
+    /** What the site is paid, such as energy sold to the grid. Missing from integrations before income. */
+    income?: boolean;
 }
 
 export interface RemovedItem {

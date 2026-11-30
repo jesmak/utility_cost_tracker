@@ -275,7 +275,7 @@ describe("the card", () => {
         // A card whose height follows its content has the box, where a month's rest is named by the days it is counted from.
         const boxed = await card({ show_bill: false }, answers);
         expect(all(boxed, ".estimate")).toHaveLength(1);
-        expect(text(boxed, ".estimate")).toContain("The rest by the last 14 days' costs");
+        expect(text(boxed, ".estimate")).toContain("The rest by the last 14 days");
     });
 
     it("has the estimate without the previous period's rows when the history has the last days but not that period whole", async () => {
@@ -287,7 +287,7 @@ describe("the card", () => {
                 (message.type === "utility_cost_tracker/site" ? recent : await answers.callWS!(message)) as T,
         };
         const box = text(await card({ show_bill: false }, young), ".estimate");
-        expect(box).toContain("The rest by the last 14 days' costs");
+        expect(box).toContain("The rest by the last 14 days");
         expect(box).not.toContain("The previous");
         expect(text(await card({ show_bill: false }, answers), ".estimate")).toContain("The previous whole period");
     });
@@ -436,6 +436,92 @@ describe("the card", () => {
         expect(least(await card({ ...narrow, grid_options: { columns: 6 } }))).toBe(whole + 20);
         expect(least(await card({ ...narrow, layout_options: { grid_columns: 2 } }))).toBe(whole + 20);
         expect(least(await card({ ...narrow, grid_options: { columns: "full" } }))).toBe(whole);
+    });
+});
+
+/**
+ * The site selling what its panels make: sold energy as untaxed income of 12 in the month and 1 today, read from a
+ * meter of its own, with a selling price of 4 now. On a site that produces, its own meter is what it sells.
+ */
+function selling(utility = "electricity") {
+    const whole = site();
+    whole.utility = utility;
+    whole.elements.push({ id: "sold", name: "Sold energy", tax: 0, income: true } as never);
+    whole.items.push({
+        ...whole.items[0],
+        id: "sold",
+        element: "sold",
+        name: "Sold",
+        cost_statistic: "sold_cost",
+        tax_statistic: "sold_tax",
+    });
+    whole.periods.month.items = { ...whole.periods.month.items, sold: { amount: 12, tax: 0 } } as never;
+    whole.periods.day.items = { ...whole.periods.day.items, sold: { amount: 1, tax: 0 } } as never;
+    whole.prices = { ...whole.prices, sold: 4 };
+    return whole;
+}
+
+describe("income", () => {
+    it("is subtracted from the total, told beside the costs, and listed last with a minus", async () => {
+        const element = await card(
+            {},
+            hass([], () => selling()),
+        );
+        expect(text(element, ".total")).toBe("€103.46");
+        expect(text(element, ".sides")).toBe("costs €115.46 · income €12.00");
+        expect(rows(element, ".element")).toEqual(["Energy €77.81", "Transfer €37.65", "Sold energy -€12.00"]);
+        expect(text(element, ".price")).toBe("Price now 17.00 c/kWh");
+        // Left out of the average paid, which stays the costs' own.
+        expect(text(element, ".consumption")).toBe("500.0 kWh · average 19.83 c/kWh");
+    });
+
+    it("counts up first when income is the positive side, and the costs are subtracted", async () => {
+        const element = await card(
+            { positive: "income" },
+            hass([], () => selling()),
+        );
+        expect(text(element, ".total")).toBe("-€103.46");
+        expect(text(element, ".sides")).toBe("income €12.00 · costs €115.46");
+        expect(rows(element, ".element")[0]).toBe("Sold energy €12.00");
+    });
+
+    it("counts up by default on a site that produces, with the selling price and what was sold", async () => {
+        const element = await card(
+            {},
+            hass([], () => selling("electricity_production")),
+        );
+        expect(rows(element, ".element")[0]).toBe("Sold energy €12.00");
+        expect(text(element, ".price")).toBe("Selling price now 4.00 c/kWh");
+        expect(text(element, ".consumption")).toBe("sold 500.0 kWh · average 2.40 c/kWh");
+    });
+
+    it("has a second share bar under the first, and the bars stacked both ways from zero with a mark at their net", async () => {
+        // The first day of whatever is asked cost 5 in spot price and brought 3 in sold energy.
+        const rows = (start: number) => ({ start, end: start + 24 * 3_600_000, change: 0, sum: 0 });
+        const both: HomeAssistant = {
+            ...hass(),
+            callWS: async <T>(message: Record<string, unknown>) => {
+                if (message.type === "utility_cost_tracker/site") {
+                    return selling() as T;
+                }
+                const start = Date.parse(message.start_time as string);
+                return {
+                    "utility_cost_tracker:home_spot_cost": [{ ...rows(start), change: 5 }],
+                    sold_cost: [{ ...rows(start), change: 3 }],
+                } as T;
+            },
+        };
+        const element = await card({ show_share: true }, both);
+        expect(all(element, ".share-bar")).toHaveLength(2);
+        expect(all(element, ".grid.zero")).toHaveLength(1);
+        expect(all(element, ".stack.down i")).toHaveLength(1);
+        expect(all(element, ".net")).toHaveLength(1);
+    });
+
+    it("has no line of sides or second share bar on a site without income", async () => {
+        const element = await card({ show_share: true });
+        expect(text(element, ".sides")).toBeUndefined();
+        expect(all(element, ".share-bar")).toHaveLength(1);
     });
 });
 

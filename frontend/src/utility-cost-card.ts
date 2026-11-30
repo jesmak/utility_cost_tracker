@@ -11,7 +11,7 @@ import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import { CARD_VERSION, DEFAULT_SCROLL_INDICATOR, DOMAIN, ICONS, RATE_DAYS, REFRESH_MS } from "./const";
-import { REMOVED, add, averagePrice, emptyLedger, inPeriod, listed, shown } from "./cost";
+import { REMOVED, add, averagePrice, defaultPositive, emptyLedger, inPeriod, listed, sells, shown } from "./cost";
 import type { Options, Segment, Shown } from "./cost";
 import { StatisticsCache, loadView } from "./data";
 import type { Column, View } from "./data";
@@ -59,6 +59,20 @@ function scale(value: number): { step: number; steps: number } {
     return { step, steps: step ? Math.max(Math.ceil(value / step - 1e-9), 2) : 2 };
 }
 
+/**
+ * A scale of round steps from `bottom` under zero to `top` over it, about three in all, with at least one on each side
+ * that has anything. `below` is the steps under zero, none without a bottom.
+ */
+function twoSided(top: number, bottom: number): { step: number; steps: number; below: number } {
+    if (!(bottom > 0)) {
+        return { ...scale(top), below: 0 };
+    }
+    const step = niceUp((top + bottom) / 3);
+    const above = top > 0 ? Math.ceil(top / step - 1e-9) : 0;
+    const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
+    return { step, steps: Math.max(above + below, 2), below };
+}
+
 const PADDING = 16;
 const GAP = 12;
 // Each part's height, which the texts kept to one line make the same at every width. The card's least height is
@@ -72,9 +86,13 @@ const EARLIER_HEIGHT = 36;
 const LABEL_HEIGHT = 18;
 const TOTAL_HEIGHT = 40;
 const CONSUMPTION_HEIGHT = 18;
+/** The line of costs and income, on a site that has both. */
+const SIDES_HEIGHT = 18;
 const ESTIMATE_HEIGHT = 118;
 const ESTIMATE_LINE_HEIGHT = 16;
 const SHARE_HEIGHT = 10;
+/** The other side's bar under the share bar, and the gap over it. */
+const AGAINST_HEIGHT = 8;
 const CHART_HEIGHT = 120;
 const CHART_PART_HEIGHT = CHART_HEIGHT + 18 + 16;
 /** The least a held card's bars are drawn in, which still has room for a scale of four steps. */
@@ -311,6 +329,7 @@ export class UtilityCostCard extends LitElement {
     private options(): Options {
         return {
             tax: this.config?.tax ?? "included",
+            positive: this.config?.positive ?? (this.site ? defaultPositive(this.site) : "costs"),
             hidden: this.config?.hidden_elements ?? [],
             picked: this.config?.picked_items ?? [],
             colors: this.config?.colors ?? {},
@@ -323,9 +342,34 @@ export class UtilityCostCard extends LitElement {
         this.offset = 0;
     }
 
+    /**
+     * The price per unit now, in the price unit: what the site's own meter costs, or on a site that sells, what its income
+     * elements pay. None while a price isn't known.
+     */
+    private priceNow(site: Site): number | null {
+        if (!sells(site)) {
+            return site.prices.total;
+        }
+        const prices = site.elements.filter((element) => element.income).map((element) => site.prices[element.id]);
+        return prices.length && prices.every((price) => price != null) ? prices.reduce((sum: number, price) => sum + price!, 0) : null;
+    }
+
+    /** The two sides of a bill that has both, the side that counts up first, positive and with tax unless it is left out. */
+    private sides(site: Site, bill: Shown): TemplateResult | typeof nothing {
+        if (!bill.against.length) {
+            return nothing;
+        }
+        const sum = (segments: Segment[]) => segments.reduce((total, segment) => total + segment.value, 0);
+        const [up, down] = this.options().positive === "costs" ? ["card.costs", "card.income"] : ["card.income", "card.costs"];
+        return html`<div class="sides">
+            ${this.text(up).replace("{amount}", this.money(site, sum(bill.segments)))} ·
+            ${this.text(down).replace("{amount}", this.money(site, sum(bill.against)))}
+        </div>`;
+    }
+
     private header(site: Site, view: View, bill: Shown): TemplateResult {
         const config = this.config!;
-        const price = site.prices.total;
+        const price = this.priceNow(site);
         const [label, detail] = this.label(view);
         const followed = this.followed(site);
         return html`
@@ -335,7 +379,8 @@ export class UtilityCostCard extends LitElement {
                 ${
                     shows(config, "show_price") && price != null
                         ? html`<span class="price"
-                              ><span class="price-label">${this.text("card.price_now")} </span><b>${this.price(site, price)}</b></span
+                              ><span class="price-label">${this.text(sells(site) ? "card.sale_now" : "card.price_now")} </span
+                              ><b>${this.price(site, price)}</b></span
                           >`
                         : nothing
                 }
@@ -385,7 +430,7 @@ export class UtilityCostCard extends LitElement {
             <div class="part amount">
                 <div class="total">${this.money(site, bill.total)}</div>
                 ${shows(config, "show_consumption") ? html`<div class="consumption">${this.consumption(site, view, bill)}</div>` : nothing}
-                ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : nothing}
+                ${this.sides(site, bill)} ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : nothing}
             </div>
         `;
     }
@@ -398,7 +443,7 @@ export class UtilityCostCard extends LitElement {
         const short = (value: number | undefined) =>
             averages && value !== undefined ? this.text("card.average_short").replace("{price}", this.price(site, value)) : undefined;
         const paid = averagePrice(site, bill, view.ledger.consumption);
-        const price = shows(config, "show_price") ? site.prices.total : undefined;
+        const price = shows(config, "show_price") ? this.priceNow(site) : undefined;
         // A site whose price doesn't vary has paid on average what it pays now, and is given the price once, as it is.
         const flat = averages && this.samePrice(paid, price);
         const average = flat ? undefined : short(paid);
@@ -481,12 +526,13 @@ export class UtilityCostCard extends LitElement {
         const used = view.ledger.consumption;
         const paid = averagePrice(site, bill, used);
         // Left out when the head's price now already says the same.
-        const average = shows(this.config, "show_price") && this.samePrice(paid, site.prices.total) ? undefined : paid;
-        return html`<b>${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</b>${
-                average === undefined
-                    ? nothing
-                    : html` · ${this.text("card.average").replace("{price}", "")}<b>${this.price(site, average)}</b>`
-            }`;
+        const average = shows(this.config, "show_price") && this.samePrice(paid, this.priceNow(site)) ? undefined : paid;
+        const selling = sells(site);
+        return html`${selling ? `${this.text("card.sold")} ` : nothing}<b>${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</b>${
+            average === undefined
+                ? nothing
+                : html` · ${this.text("card.average").replace("{price}", "")}<b>${this.price(site, average)}</b>`
+        }`;
     }
 
     /** The whole period's estimate, when this is the current period and the history has what its rest is counted from. */
@@ -522,7 +568,8 @@ export class UtilityCostCard extends LitElement {
         return html`<div class="part estimate">
             ${row(this.text("card.estimate"), this.money(site, guess.total), true)}
             <div class="progress"><i style="width: ${view.elapsed * 100}%"></i></div>
-            ${row(this.text("card.so_far"), this.money(site, bill.total))} ${row(rest, `+ ${this.money(site, guess.rest)}`)}
+            ${row(this.text("card.so_far"), this.money(site, bill.total))}
+            ${row(rest, `${guess.rest < 0 ? "−" : "+"} ${this.money(site, Math.abs(guess.rest))}`)}
             ${
                 previous === undefined || same === undefined
                     ? nothing
@@ -547,13 +594,17 @@ export class UtilityCostCard extends LitElement {
         </div>`;
     }
 
-    /** How much more or less `value` is than `against`, in percent. */
+    /**
+     * How much more or less `value` is than `against`, in percent of the amount `against` is, as either can be under zero
+     * when income counts. More is worse when costs count up, and better when income does.
+     */
     private change(value: number, against: number): TemplateResult {
-        const percent = (value / against - 1) * 100;
+        const percent = ((value - against) / Math.abs(against)) * 100;
         if (!Number.isFinite(percent) || Math.abs(percent) < 0.5) {
             return html`<span class="change">${this.text("card.no_change")}</span>`;
         }
-        return html`<span class="change ${percent > 0 ? "up" : "down"}"
+        const worse = percent > 0 === (this.options().positive === "costs");
+        return html`<span class="change ${worse ? "worse" : "better"}"
             >${percent > 0 ? "▲" : "▼"} ${this.number(Math.abs(percent), 0)} %</span
         >`;
     }
@@ -572,7 +623,11 @@ export class UtilityCostCard extends LitElement {
 
     private share(site: Site, bill: Shown): TemplateResult {
         const segments = bill.segments.filter((segment) => segment.value > 0);
-        const total = segments.reduce((sum, segment) => sum + segment.value, 0) || 1;
+        const against = bill.against.filter((segment) => segment.value > 0);
+        const sum = (parts: Segment[]) => parts.reduce((total, segment) => total + segment.value, 0);
+        // The other side on the same scale under it, so it shows how much of the first it covers.
+        const whole = Math.max(sum(segments), sum(against)) || 1;
+        const shares = sum(segments) || 1;
         const side = (event: PointerEvent) => {
             if (event.pointerType === "touch") {
                 return;
@@ -582,8 +637,13 @@ export class UtilityCostCard extends LitElement {
         };
         return html`<div class="part share" @pointermove=${side} @pointerleave=${() => (this.sharing = undefined)}>
             <div class="share-bar" role="img" aria-label=${this.text("card.share")}>
-                ${this.segments(site, segments, total, "width", false)}
+                ${this.segments(site, segments, whole, "width", false)}
             </div>
+            ${
+                bill.against.length
+                    ? html`<div class="share-bar against" aria-hidden="true">${this.segments(site, against, whole, "width", false)}</div>`
+                    : nothing
+            }
             ${
                 this.sharing
                     ? html`<div class="tip" style="${this.sharing}: 0" aria-hidden="true">
@@ -592,8 +652,15 @@ export class UtilityCostCard extends LitElement {
                                   html`<span
                                       ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
                                       ><span
-                                          >${this.money(site, segment.value)} · ${this.number((segment.value / total) * 100, 0)} %</span
+                                          >${this.money(site, segment.value)} · ${this.number((segment.value / shares) * 100, 0)} %</span
                                       ></span
+                                  >`,
+                          )}
+                          ${against.map(
+                              (segment) =>
+                                  html`<span
+                                      ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
+                                      ><span>${this.money(site, -segment.value)}</span></span
                                   >`,
                           )}
                           <span><span>${this.text("card.total")}</span><b>${this.money(site, bill.total)}</b></span>
@@ -610,14 +677,18 @@ export class UtilityCostCard extends LitElement {
         }
         const options = this.options();
         const columns = view.columns.map((column) => ({ column, bill: shown(site, column.ledger, part, options) }));
-        const top = Math.max(...columns.map((column) => column.bill.segments.reduce((sum, segment) => sum + segment.value, 0)), 0);
+        const sum = (segments: Segment[]) => segments.reduce((total, segment) => total + segment.value, 0);
+        const top = Math.max(...columns.map((column) => sum(column.bill.segments)), 0);
+        // The other side goes down from zero, as income does under costs.
+        const bottom = Math.max(...columns.map((column) => sum(column.bill.against)), 0);
         // What the period's bill has that none of its parts do: the fixed fees of a period longer than a bar's.
         const fees = bill.elements
             .flatMap((element) => element.items)
             .filter((item) => !inPeriod(item.item, part))
             .reduce((sum, item) => sum + item.value, 0);
         // A chart whose tallest bar is under five cents is read in tenths of a cent, as it would otherwise show zeros.
-        const digits = top > 0 && top < 0.05 ? 3 : 2;
+        const tallest = Math.max(top, bottom);
+        const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
         // The line is drawn by what was consumed per hour, so stretches of different lengths share a scale.
         const rates = (view.line ?? [])
             .filter((point) => point.end > point.start)
@@ -626,12 +697,17 @@ export class UtilityCostCard extends LitElement {
         // A bar opens its own period, where the site follows it and the period switch is there as the way back.
         const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
         const hovered = this.hovered === undefined ? undefined : columns[this.hovered];
-        // Both scales have the same steps, so one set of lines across the chart serves the bars and the line.
-        const cost = scale(top);
-        const rate = { step: niceUp(most / cost.steps), steps: cost.steps };
-        const ticks = Array.from({ length: cost.steps }, (_, index) => cost.steps - index);
+        // Both scales have the same steps, so one set of lines across the chart serves the bars and the line. The line's
+        // starts at zero, so it has only the steps over it.
+        const cost = twoSided(top, bottom);
+        const above = cost.steps - cost.below;
+        const rate = { step: niceUp(most / Math.max(above, 1)), steps: above };
+        // In steps from zero, the highest first. The lowest is the chart's bottom edge, which has a line of its own.
+        const ticks = Array.from({ length: cost.steps }, (_, index) => above - index);
+        const at = (tick: number) => ((tick + cost.below) / cost.steps) * 100;
         const costTop = cost.step * cost.steps || 1;
         const rateTop = rate.step * rate.steps || 1;
+        const zero = at(0);
         const currency =
             new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency })
                 .formatToParts(0)
@@ -639,7 +715,14 @@ export class UtilityCostCard extends LitElement {
         const side = (unit: string, step: number, kind: string) =>
             html`<div class="scale ${kind}" aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${step ? ticks.map((tick) => html`<span style="bottom: ${(tick / cost.steps) * 100}%">${this.number(tick * step, 0, decimals(step))}</span>`) : nothing}
+                ${
+                    step
+                        ? [...ticks, ...(cost.below ? [-cost.below] : [])]
+                              // The rate has no steps under zero.
+                              .filter((tick) => kind === "cost" || tick > 0)
+                              .map((tick) => html`<span style="bottom: ${at(tick)}%">${this.number(tick * step, 0, decimals(step))}</span>`)
+                        : nothing
+                }
             </div>`;
         const dense = columns.length > DENSE_FROM;
         const gap = dense ? 1 : 2;
@@ -653,10 +736,14 @@ export class UtilityCostCard extends LitElement {
                     @pointermove=${(event: PointerEvent) => this.hover(event, columns.length)}
                     @pointerleave=${() => (this.hovered = undefined)}
                 >
-                    ${ticks.map((tick) => html`<i class="grid" style="bottom: ${(tick / cost.steps) * 100}%"></i>`)}
+                    ${ticks.map((tick) => html`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
                     ${columns.map(({ column, bill: columnBill }) => {
                         const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
-                        const bars = column.future ? nothing : this.segments(site, columnBill.segments, costTop, "height", false);
+                        const bars = column.future
+                            ? nothing
+                            : cost.below
+                              ? this.stacks(site, columnBill, costTop, zero)
+                              : this.segments(site, columnBill.segments, costTop, "height", false);
                         return opens && !column.future
                             ? html`<button
                                   type="button"
@@ -680,7 +767,7 @@ export class UtilityCostCard extends LitElement {
                                       points=${rates
                                           .map(
                                               (point) =>
-                                                  `${this.across(view.columns!, point.at).toFixed(3)},${(100 - (point.rate / rateTop) * 100).toFixed(2)}`,
+                                                  `${this.across(view.columns!, point.at).toFixed(3)},${(100 - zero - (point.rate / rateTop) * (100 - zero)).toFixed(2)}`,
                                           )
                                           .join(" ")}
                                   />
@@ -707,9 +794,24 @@ export class UtilityCostCard extends LitElement {
         </div>`;
     }
 
+    /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */
+    private stacks(site: Site, bill: Shown, span: number, zero: number): TemplateResult {
+        const sum = (segments: Segment[]) => segments.reduce((total, segment) => total + segment.value, 0);
+        const up = sum(bill.segments);
+        const down = sum(bill.against);
+        return html`<span class="stack up" style="bottom: ${zero}%; height: ${(up / span) * 100}%"
+                >${this.segments(site, bill.segments, up || 1, "height", false)}</span
+            ><span class="stack down" style="top: ${100 - zero}%; height: ${(down / span) * 100}%"
+                >${this.segments(site, bill.against, down || 1, "height", false)}</span
+            >${up > 0 && down > 0 ? html`<i class="net" style="bottom: ${zero + ((up - down) / span) * 100}%"></i>` : nothing}`;
+    }
+
     /** What the bar under the pointer holds: its cost by element and its consumption. */
     private tip(site: Site, part: Period, column: Column, bill: Shown, digits: number, across: number): TemplateResult {
-        const segments = bill.segments.filter((segment) => segment.value > 0);
+        const segments = [
+            ...bill.segments.filter((segment) => segment.value > 0),
+            ...bill.against.filter((segment) => segment.value > 0).map((segment) => ({ ...segment, value: -segment.value })),
+        ];
         const used = column.ledger.consumption;
         // On the bar's far side from the nearer edge, so it is never cut by the card.
         const side = across < 0.5 ? `left: ${(across + 1 / 48) * 100}%` : `right: ${(1 - across + 1 / 48) * 100}%`;
@@ -731,7 +833,7 @@ export class UtilityCostCard extends LitElement {
                 column.future || !shows(this.config, "show_usage")
                     ? nothing
                     : html`<span
-                          ><span>${this.text("card.used")}</span
+                          ><span>${this.text(sells(site) ? "card.sold_total" : "card.used")}</span
                           ><span>${this.number(used, 0, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</span></span
                       >`
             }
@@ -984,6 +1086,7 @@ export class UtilityCostCard extends LitElement {
             parts.push(
                 TOTAL_HEIGHT +
                     (shows(config, "show_consumption") ? CONSUMPTION_HEIGHT : 0) +
+                    (this.twoSided() ? SIDES_HEIGHT : 0) +
                     (estimate && !boxed ? ESTIMATE_LINE_HEIGHT : 0),
             );
             // The estimate's box, which is lower as a comparison alone and missing without a previous period.
@@ -992,7 +1095,7 @@ export class UtilityCostCard extends LitElement {
             // On fewer columns than a section's twelve the card can be narrow enough for the head's two lines.
             parts.push(this.narrowable() && this.columns() < 12 ? COMPACT_NARROW_HEIGHT : COMPACT_HEIGHT);
         }
-        if (shows(config, "show_share")) parts.push(SHARE_HEIGHT);
+        if (shows(config, "show_share")) parts.push(SHARE_HEIGHT + (this.twoSided() ? AGAINST_HEIGHT : 0));
         if (shows(config, "show_chart")) parts.push(CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT);
         if (shows(config, "show_bill")) {
             parts.push(LIST_HEIGHT);
@@ -1000,6 +1103,16 @@ export class UtilityCostCard extends LitElement {
             parts.push(LEGEND_HEIGHT);
         }
         return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+    }
+
+    /**
+     * Whether the bill has two sides, costs and income, which give the head a line and the share bar a second bar. Known
+     * only once the site has been read, unlike the rest of the height.
+     */
+    private twoSided(): boolean {
+        const hidden = this.config?.hidden_elements ?? [];
+        const shown = this.site?.elements.filter((element) => !hidden.includes(element.id)) ?? [];
+        return shown.some((element) => element.income) && shown.some((element) => !element.income);
     }
 
     /** Whether the estimate is drawn as its box: when the height follows the content, or is held high enough for the box. */
@@ -1273,6 +1386,15 @@ export class UtilityCostCard extends LitElement {
                     font-size: 12.5px;
                     color: var(--secondary-text-color);
                 }
+                .sides {
+                    height: ${SIDES_HEIGHT}px;
+                    line-height: ${SIDES_HEIGHT}px;
+                    font-size: 12.5px;
+                    color: var(--secondary-text-color);
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
                 .estimate-line {
                     height: ${ESTIMATE_LINE_HEIGHT}px;
                     line-height: ${ESTIMATE_LINE_HEIGHT}px;
@@ -1408,10 +1530,10 @@ export class UtilityCostCard extends LitElement {
                     height: 100%;
                     background: var(--primary-color);
                 }
-                .change.up {
+                .change.worse {
                     color: var(--error-color, #db4437);
                 }
-                .change.down {
+                .change.better {
                     color: var(--success-color, #43a047);
                 }
                 .share {
@@ -1430,6 +1552,11 @@ export class UtilityCostCard extends LitElement {
                 .share-bar i {
                     display: block;
                     height: 100%;
+                }
+                .share-bar.against {
+                    height: ${AGAINST_HEIGHT - 3}px;
+                    margin-top: 3px;
+                    border-radius: 3px;
                 }
                 .chart {
                     --scale: 32px;
@@ -1516,6 +1643,31 @@ export class UtilityCostCard extends LitElement {
                 }
                 button.column {
                     cursor: pointer;
+                }
+                .stack {
+                    position: absolute;
+                    left: 0;
+                    right: 0;
+                    display: flex;
+                }
+                .stack.up {
+                    flex-direction: column-reverse;
+                }
+                .stack.down {
+                    flex-direction: column;
+                }
+                .column .net {
+                    position: absolute;
+                    left: -1px;
+                    right: -1px;
+                    height: 2px;
+                    margin-bottom: -1px;
+                    border-radius: 1px;
+                    background: var(--primary-text-color);
+                }
+                .grid.zero {
+                    border-top-color: var(--secondary-text-color);
+                    opacity: 0.8;
                 }
                 .plot:hover .column:hover {
                     filter: brightness(1.15);

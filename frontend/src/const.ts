@@ -39,3 +39,7 @@ const FALLBACKS = ["#03a9f4", "#926bc7", "#43a047", "#ffa600"];
 export const ELEMENT_COLORS = ELEMENT_COLOR_NAMES.map(
     (name, index) => `var(--utility-cost-color-${index + 1}, var(--${name}-color, ${FALLBACKS[index]}))`,
 );
+
+/** The name of the colour every income element has unless one is picked, so income looks the same on every site. */
+export const INCOME_COLOR_NAME = "success";
+export const INCOME_COLOR = "var(--utility-cost-income-color, var(--success-color, #43a047))";

@@ -615,6 +615,8 @@ var FALLBACKS = ["#03a9f4", "#926bc7", "#43a047", "#ffa600"];
 var ELEMENT_COLORS = ELEMENT_COLOR_NAMES.map(
   (name, index) => `var(--utility-cost-color-${index + 1}, var(--${name}-color, ${FALLBACKS[index]}))`
 );
+var INCOME_COLOR_NAME = "success";
+var INCOME_COLOR = "var(--utility-cost-income-color, var(--success-color, #43a047))";
 
 // src/periods.ts
 var PERIODS = ["hour", "day", "week", "month", "year"];
@@ -719,15 +721,24 @@ function add(ledger, more, factor = 1) {
 }
 var REMOVED = "";
 var REMOVED_COLOR = "var(--secondary-text-color)";
+function countsUp(element, positive) {
+  return Boolean(element.income) === (positive === "income");
+}
+function defaultPositive(site) {
+  return site.utility === "electricity_production" ? "income" : "costs";
+}
 function inPeriod(item, period) {
   return item.kind !== "fixed_fee" || item.fee_period === null || covers(period, item.fee_period);
+}
+function colorPlace(site, element) {
+  return site.elements.filter((other) => Boolean(other.income) === Boolean(element.income)).indexOf(element);
 }
 function elementColor(site, element, colors = {}) {
   const picked = colors[element.id];
   if (picked && picked !== "default") {
     return /^[a-z-]+$/.test(picked) ? `var(--${picked}-color)` : picked;
   }
-  return ELEMENT_COLORS[site.elements.indexOf(element) % ELEMENT_COLORS.length];
+  return element.income ? INCOME_COLOR : ELEMENT_COLORS[colorPlace(site, element) % ELEMENT_COLORS.length];
 }
 function itemColor(site, item, picked, colors) {
   const mine = site.items.filter((other) => other.element === item.element && picked.includes(other.id));
@@ -740,11 +751,16 @@ function itemColor(site, item, picked, colors) {
   return `color-mix(in srgb, ${elementColor(site, element, colors)} ${share}%, var(--primary-text-color))`;
 }
 function shown(site, ledger, period, options) {
-  const result = { elements: [], beforeTax: 0, tax: 0, total: 0, segments: [] };
-  for (const element of site.elements) {
+  const result = { elements: [], beforeTax: 0, tax: 0, total: 0, segments: [], against: [] };
+  const sides = [
+    ...site.elements.filter((element) => countsUp(element, options.positive)),
+    ...site.elements.filter((element) => !countsUp(element, options.positive))
+  ];
+  for (const element of sides) {
     if (options.hidden.includes(element.id)) {
       continue;
     }
+    const sign = countsUp(element, options.positive) ? 1 : -1;
     const color = elementColor(site, element, options.colors);
     const items = [];
     const picked = [];
@@ -759,7 +775,7 @@ function shown(site, ledger, period, options) {
       beforeTax += amount.amount;
       tax += amount.tax;
       const own = itemColor(site, item, options.picked, options.colors);
-      items.push({ item, value: amount.amount + (options.tax === "included" ? amount.tax : 0), color: own });
+      items.push({ item, value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0)), color: own });
       const part = amount.amount + (options.tax === "none" ? 0 : amount.tax);
       if (own) {
         picked.push({ name: item.name, value: Math.max(part, 0), color: own });
@@ -767,16 +783,17 @@ function shown(site, ledger, period, options) {
         rest += part;
       }
     }
-    result.elements.push({ element, color, value: beforeTax + (options.tax === "included" ? tax : 0), items });
-    result.segments.push({ name: element.name, value: Math.max(rest, 0), color }, ...picked);
-    result.beforeTax += beforeTax;
-    result.tax += tax;
+    result.elements.push({ element, color, sign, value: sign * (beforeTax + (options.tax === "included" ? tax : 0)), items });
+    (sign > 0 ? result.segments : result.against).push({ name: element.name, value: Math.max(rest, 0), color }, ...picked);
+    result.beforeTax += sign * beforeTax;
+    result.tax += sign * tax;
   }
   removedItems(site, ledger, options, result);
   result.total = result.beforeTax + (options.tax === "none" ? 0 : result.tax);
   return result;
 }
 function removedItems(site, ledger, options, result) {
+  const sign = options.positive === "costs" ? 1 : -1;
   const items = [];
   let beforeTax = 0;
   let tax = 0;
@@ -789,17 +806,27 @@ function removedItems(site, ledger, options, result) {
     tax += amount.tax;
     items.push({
       item: { ...removed, element: REMOVED, kind: "removed", fee_period: null },
-      value: amount.amount + (options.tax === "included" ? amount.tax : 0)
+      value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0))
     });
   }
   if (!items.length) {
     return;
   }
   const element = { id: REMOVED, name: options.removed ?? "", tax: 0 };
-  result.elements.push({ element, color: REMOVED_COLOR, value: beforeTax + (options.tax === "included" ? tax : 0), items });
-  result.segments.push({ name: element.name, value: Math.max(beforeTax + (options.tax === "none" ? 0 : tax), 0), color: REMOVED_COLOR });
-  result.beforeTax += beforeTax;
-  result.tax += tax;
+  result.elements.push({
+    element,
+    color: REMOVED_COLOR,
+    sign,
+    value: sign * (beforeTax + (options.tax === "included" ? tax : 0)),
+    items
+  });
+  (sign > 0 ? result.segments : result.against).push({
+    name: element.name,
+    value: Math.max(beforeTax + (options.tax === "none" ? 0 : tax), 0),
+    color: REMOVED_COLOR
+  });
+  result.beforeTax += sign * beforeTax;
+  result.tax += sign * tax;
 }
 function listed(element, lines) {
   return lines === "all" ? element.items : lines === "picked" ? element.items.filter((item) => item.color) : [];
@@ -815,8 +842,11 @@ function atRate(site, days, share, feeShare) {
   }
   return rest;
 }
+function sells(site) {
+  return site.utility === "electricity_production";
+}
 function averagePrice(site, bill, consumption) {
-  const metered = bill.elements.flatMap((element) => element.items).filter((item) => item.item.kind !== "fixed_fee" && item.item.kind !== "removed").reduce((sum, item) => sum + item.value, 0);
+  const metered = bill.elements.filter((element) => element.element.id !== REMOVED && Boolean(element.element.income) === sells(site)).flatMap((element) => element.items).filter((item) => item.item.kind !== "fixed_fee" && item.item.kind !== "removed").reduce((sum, item) => sum + Math.abs(item.value), 0);
   return consumption > 0 ? metered / consumption * site.price_scale : void 0;
 }
 
@@ -1167,6 +1197,11 @@ var en_default = {
   },
   card: {
     price_now: "Price now",
+    sale_now: "Selling price now",
+    sold: "sold",
+    sold_total: "Sold",
+    costs: "costs {amount}",
+    income: "income {amount}",
     now: "now {price}",
     today: "Today",
     yesterday: "Yesterday",
@@ -1179,7 +1214,7 @@ var en_default = {
     estimate_short: "estimate {amount}",
     so_far: "So far",
     rest: "The rest as in the previous period",
-    rest_rate: "The rest by the last {days} days' costs",
+    rest_rate: "The rest by the last {days} days",
     previous_same: "The previous at the same point",
     previous_whole: "The previous whole period",
     previous: "The previous period",
@@ -1217,6 +1252,10 @@ var en_default = {
     tax_included: "In the prices",
     tax_separate: "On a row of its own",
     tax_none: "Left out",
+    positive: "Shown as positive",
+    positive_helper: "The other side is subtracted from the total and drawn under zero in the chart",
+    positive_costs: "Costs",
+    positive_income: "Income",
     lines: "The bill's lines",
     lines_all: "All",
     lines_picked: "Only the picked ones",
@@ -1263,6 +1302,11 @@ var fi_default = {
   },
   card: {
     price_now: "Hinta nyt",
+    sale_now: "Myyntihinta nyt",
+    sold: "myyty",
+    sold_total: "Myyty",
+    costs: "kulut {amount}",
+    income: "tulot {amount}",
     now: "nyt {price}",
     today: "T\xE4n\xE4\xE4n",
     yesterday: "Eilen",
@@ -1275,7 +1319,7 @@ var fi_default = {
     estimate_short: "arvio {amount}",
     so_far: "T\xE4h\xE4n asti",
     rest: "Loppu kuten edellisess\xE4 jaksossa",
-    rest_rate: "Loppuosa viimeisen {days} p\xE4iv\xE4n kulujen perusteella",
+    rest_rate: "Loppuosa viimeisen {days} p\xE4iv\xE4n perusteella",
     previous_same: "Edellinen samaan aikaan",
     previous_whole: "Edellinen koko jakso",
     previous: "Edellinen jakso",
@@ -1313,6 +1357,10 @@ var fi_default = {
     tax_included: "Hinnoissa",
     tax_separate: "Omalla rivill\xE4\xE4n",
     tax_none: "Ei veroja",
+    positive: "Positiivisena n\xE4ytet\xE4\xE4n",
+    positive_helper: "Toinen puoli v\xE4hennet\xE4\xE4n summasta ja piirret\xE4\xE4n kaavioon nollan alle",
+    positive_costs: "Kulut",
+    positive_income: "Tulot",
     lines: "Laskun rivit",
     lines_all: "Kaikki",
     lines_picked: "Vain eritellyt",
@@ -1469,6 +1517,7 @@ function tidyRowStep(config) {
 
 // src/types.ts
 var TAX_MODES = ["included", "separate", "none"];
+var POSITIVES = ["costs", "income"];
 var LINES = ["all", "picked", "none"];
 var PARTS_SHOWN = {
   show_price: true,
@@ -1506,6 +1555,8 @@ function schema(site, config, text) {
       schema: Object.keys(PARTS_SHOWN).map((name) => ({ name, selector: { boolean: {} } }))
     },
     select("tax", TAX_MODES, "editor.tax_"),
+    // Which side counts up matters only on a site that has income.
+    ...site?.elements.some((element) => element.income) ? [select("positive", POSITIVES, "editor.positive_")] : [],
     // The bill's own setting, which a card without the bill has no use for.
     ...shows(config, "show_bill") ? [select("lines", LINES, "editor.lines_")] : [],
     // Named by the site, so they are offered once the site has been read.
@@ -1534,10 +1585,14 @@ function schema(site, config, text) {
         type: "expandable",
         title: text("editor.colors"),
         // An element without a colour shows the one of its place, which a theme may have changed.
-        schema: site.elements.map((element, index) => ({
+        schema: site.elements.map((element) => ({
           name: element.id,
           label: element.name,
-          selector: { ui_color: { default_color: ELEMENT_COLOR_NAMES[index % ELEMENT_COLOR_NAMES.length] } }
+          selector: {
+            ui_color: {
+              default_color: element.income ? INCOME_COLOR_NAME : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length]
+            }
+          }
         }))
       }
     ] : [],
@@ -1565,7 +1620,11 @@ var UtilityCostCardEditor = class extends i4 {
     return b2`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR) }}
+                .data=${{
+      ...DEFAULTS,
+      positive: this.site ? defaultPositive(this.site) : "costs",
+      ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR)
+    }}
                 .schema=${schema(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
@@ -1613,6 +1672,9 @@ var UtilityCostCardEditor = class extends i4 {
       config.colors = Object.fromEntries(colors);
     } else {
       delete config.colors;
+    }
+    if (this.site && config.positive === defaultPositive(this.site)) {
+      delete config.positive;
     }
     for (const [key, value] of Object.entries(DEFAULTS)) {
       if (config[key] === value || config[key] === void 0 || config[key] === null) {
@@ -1669,6 +1731,15 @@ function scale(value) {
   const step2 = niceUp(value / 3);
   return { step: step2, steps: step2 ? Math.max(Math.ceil(value / step2 - 1e-9), 2) : 2 };
 }
+function twoSided(top, bottom) {
+  if (!(bottom > 0)) {
+    return { ...scale(top), below: 0 };
+  }
+  const step2 = niceUp((top + bottom) / 3);
+  const above = top > 0 ? Math.ceil(top / step2 - 1e-9) : 0;
+  const below = Math.max(Math.ceil(bottom / step2 - 1e-9), 1);
+  return { step: step2, steps: Math.max(above + below, 2), below };
+}
 var PADDING = 16;
 var GAP = 12;
 var HEADER_HEIGHT = 24;
@@ -1679,9 +1750,11 @@ var EARLIER_HEIGHT = 36;
 var LABEL_HEIGHT = 18;
 var TOTAL_HEIGHT = 40;
 var CONSUMPTION_HEIGHT = 18;
+var SIDES_HEIGHT = 18;
 var ESTIMATE_HEIGHT = 118;
 var ESTIMATE_LINE_HEIGHT = 16;
 var SHARE_HEIGHT = 10;
+var AGAINST_HEIGHT = 8;
 var CHART_HEIGHT = 120;
 var CHART_PART_HEIGHT = CHART_HEIGHT + 18 + 16;
 var CHART_LEAST_HEIGHT = 76;
@@ -1874,6 +1947,7 @@ var UtilityCostCard = class extends i4 {
   options() {
     return {
       tax: this.config?.tax ?? "included",
+      positive: this.config?.positive ?? (this.site ? defaultPositive(this.site) : "costs"),
       hidden: this.config?.hidden_elements ?? [],
       picked: this.config?.picked_items ?? [],
       colors: this.config?.colors ?? {},
@@ -1884,9 +1958,32 @@ var UtilityCostCard = class extends i4 {
     this.picked = period;
     this.offset = 0;
   }
+  /**
+   * The price per unit now, in the price unit: what the site's own meter costs, or on a site that sells, what its income
+   * elements pay. None while a price isn't known.
+   */
+  priceNow(site) {
+    if (!sells(site)) {
+      return site.prices.total;
+    }
+    const prices = site.elements.filter((element) => element.income).map((element) => site.prices[element.id]);
+    return prices.length && prices.every((price) => price != null) ? prices.reduce((sum, price) => sum + price, 0) : null;
+  }
+  /** The two sides of a bill that has both, the side that counts up first, positive and with tax unless it is left out. */
+  sides(site, bill) {
+    if (!bill.against.length) {
+      return A;
+    }
+    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
+    const [up, down] = this.options().positive === "costs" ? ["card.costs", "card.income"] : ["card.income", "card.costs"];
+    return b2`<div class="sides">
+            ${this.text(up).replace("{amount}", this.money(site, sum(bill.segments)))} ·
+            ${this.text(down).replace("{amount}", this.money(site, sum(bill.against)))}
+        </div>`;
+  }
   header(site, view, bill) {
     const config = this.config;
-    const price = site.prices.total;
+    const price = this.priceNow(site);
     const [label, detail] = this.label(view);
     const followed = this.followed(site);
     return b2`
@@ -1894,7 +1991,8 @@ var UtilityCostCard = class extends i4 {
                 <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
                 <span class="name" title=${this.heading(site)}>${this.heading(site)}</span>
                 ${shows(config, "show_price") && price != null ? b2`<span class="price"
-                              ><span class="price-label">${this.text("card.price_now")} </span><b>${this.price(site, price)}</b></span
+                              ><span class="price-label">${this.text(sells(site) ? "card.sale_now" : "card.price_now")} </span
+                              ><b>${this.price(site, price)}</b></span
                           >` : A}
             </div>
             ${shows(config, "show_periods") && followed.length > 1 ? b2`<div class="part periods" role="group">
@@ -1933,7 +2031,7 @@ var UtilityCostCard = class extends i4 {
             <div class="part amount">
                 <div class="total">${this.money(site, bill.total)}</div>
                 ${shows(config, "show_consumption") ? b2`<div class="consumption">${this.consumption(site, view, bill)}</div>` : A}
-                ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : A}
+                ${this.sides(site, bill)} ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : A}
             </div>
         `;
   }
@@ -1944,7 +2042,7 @@ var UtilityCostCard = class extends i4 {
     const averages = shows(config, "show_consumption");
     const short = (value) => averages && value !== void 0 ? this.text("card.average_short").replace("{price}", this.price(site, value)) : void 0;
     const paid = averagePrice(site, bill, view.ledger.consumption);
-    const price = shows(config, "show_price") ? site.prices.total : void 0;
+    const price = shows(config, "show_price") ? this.priceNow(site) : void 0;
     const flat = averages && this.samePrice(paid, price);
     const average = flat ? void 0 : short(paid);
     const [nowBefore, nowAfter] = this.text("card.now").split("{price}");
@@ -2009,8 +2107,9 @@ var UtilityCostCard = class extends i4 {
   consumption(site, view, bill) {
     const used = view.ledger.consumption;
     const paid = averagePrice(site, bill, used);
-    const average = shows(this.config, "show_price") && this.samePrice(paid, site.prices.total) ? void 0 : paid;
-    return b2`<b>${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</b>${average === void 0 ? A : b2` · ${this.text("card.average").replace("{price}", "")}<b>${this.price(site, average)}</b>`}`;
+    const average = shows(this.config, "show_price") && this.samePrice(paid, this.priceNow(site)) ? void 0 : paid;
+    const selling = sells(site);
+    return b2`${selling ? `${this.text("card.sold")} ` : A}<b>${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</b>${average === void 0 ? A : b2` · ${this.text("card.average").replace("{price}", "")}<b>${this.price(site, average)}</b>`}`;
   }
   /** The whole period's estimate, when this is the current period and the history has what its rest is counted from. */
   estimated(site, view, bill) {
@@ -2040,7 +2139,8 @@ var UtilityCostCard = class extends i4 {
     return b2`<div class="part estimate">
             ${row(this.text("card.estimate"), this.money(site, guess.total), true)}
             <div class="progress"><i style="width: ${view.elapsed * 100}%"></i></div>
-            ${row(this.text("card.so_far"), this.money(site, bill.total))} ${row(rest, `+ ${this.money(site, guess.rest)}`)}
+            ${row(this.text("card.so_far"), this.money(site, bill.total))}
+            ${row(rest, `${guess.rest < 0 ? "\u2212" : "+"} ${this.money(site, Math.abs(guess.rest))}`)}
             ${previous === void 0 || same === void 0 ? A : b2`${row(this.text("card.previous_same"), b2`${this.money(site, same)} ${this.change(bill.total, same)}`)}
                       ${row(this.text("card.previous_whole"), this.money(site, previous))}`}
         </div>`;
@@ -2059,13 +2159,17 @@ var UtilityCostCard = class extends i4 {
             ${this.text("card.previous")} <b>${this.money(site, previous)}</b> ${view.current ? A : this.change(bill.total, previous)}
         </div>`;
   }
-  /** How much more or less `value` is than `against`, in percent. */
+  /**
+   * How much more or less `value` is than `against`, in percent of the amount `against` is, as either can be under zero
+   * when income counts. More is worse when costs count up, and better when income does.
+   */
   change(value, against) {
-    const percent = (value / against - 1) * 100;
+    const percent = (value - against) / Math.abs(against) * 100;
     if (!Number.isFinite(percent) || Math.abs(percent) < 0.5) {
       return b2`<span class="change">${this.text("card.no_change")}</span>`;
     }
-    return b2`<span class="change ${percent > 0 ? "up" : "down"}"
+    const worse = percent > 0 === (this.options().positive === "costs");
+    return b2`<span class="change ${worse ? "worse" : "better"}"
             >${percent > 0 ? "\u25B2" : "\u25BC"} ${this.number(Math.abs(percent), 0)} %</span
         >`;
   }
@@ -2079,7 +2183,10 @@ var UtilityCostCard = class extends i4 {
   }
   share(site, bill) {
     const segments = bill.segments.filter((segment) => segment.value > 0);
-    const total = segments.reduce((sum, segment) => sum + segment.value, 0) || 1;
+    const against = bill.against.filter((segment) => segment.value > 0);
+    const sum = (parts) => parts.reduce((total, segment) => total + segment.value, 0);
+    const whole = Math.max(sum(segments), sum(against)) || 1;
+    const shares = sum(segments) || 1;
     const side = (event) => {
       if (event.pointerType === "touch") {
         return;
@@ -2089,15 +2196,22 @@ var UtilityCostCard = class extends i4 {
     };
     return b2`<div class="part share" @pointermove=${side} @pointerleave=${() => this.sharing = void 0}>
             <div class="share-bar" role="img" aria-label=${this.text("card.share")}>
-                ${this.segments(site, segments, total, "width", false)}
+                ${this.segments(site, segments, whole, "width", false)}
             </div>
+            ${bill.against.length ? b2`<div class="share-bar against" aria-hidden="true">${this.segments(site, against, whole, "width", false)}</div>` : A}
             ${this.sharing ? b2`<div class="tip" style="${this.sharing}: 0" aria-hidden="true">
                           ${segments.map(
       (segment) => b2`<span
                                       ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
                                       ><span
-                                          >${this.money(site, segment.value)} · ${this.number(segment.value / total * 100, 0)} %</span
+                                          >${this.money(site, segment.value)} · ${this.number(segment.value / shares * 100, 0)} %</span
                                       ></span
+                                  >`
+    )}
+                          ${against.map(
+      (segment) => b2`<span
+                                      ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
+                                      ><span>${this.money(site, -segment.value)}</span></span
                                   >`
     )}
                           <span><span>${this.text("card.total")}</span><b>${this.money(site, bill.total)}</b></span>
@@ -2111,22 +2225,28 @@ var UtilityCostCard = class extends i4 {
     }
     const options = this.options();
     const columns = view.columns.map((column) => ({ column, bill: shown(site, column.ledger, part, options) }));
-    const top = Math.max(...columns.map((column) => column.bill.segments.reduce((sum, segment) => sum + segment.value, 0)), 0);
-    const fees = bill.elements.flatMap((element) => element.items).filter((item) => !inPeriod(item.item, part)).reduce((sum, item) => sum + item.value, 0);
-    const digits = top > 0 && top < 0.05 ? 3 : 2;
+    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
+    const top = Math.max(...columns.map((column) => sum(column.bill.segments)), 0);
+    const bottom = Math.max(...columns.map((column) => sum(column.bill.against)), 0);
+    const fees = bill.elements.flatMap((element) => element.items).filter((item) => !inPeriod(item.item, part)).reduce((sum2, item) => sum2 + item.value, 0);
+    const tallest = Math.max(top, bottom);
+    const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
     const rates = (view.line ?? []).filter((point) => point.end > point.start).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS3 / (point.end - point.start) }));
     const most = Math.max(...rates.map((point) => point.rate), 0);
     const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
     const hovered = this.hovered === void 0 ? void 0 : columns[this.hovered];
-    const cost = scale(top);
-    const rate = { step: niceUp(most / cost.steps), steps: cost.steps };
-    const ticks = Array.from({ length: cost.steps }, (_2, index) => cost.steps - index);
+    const cost = twoSided(top, bottom);
+    const above = cost.steps - cost.below;
+    const rate = { step: niceUp(most / Math.max(above, 1)), steps: above };
+    const ticks = Array.from({ length: cost.steps }, (_2, index) => above - index);
+    const at = (tick) => (tick + cost.below) / cost.steps * 100;
     const costTop = cost.step * cost.steps || 1;
     const rateTop = rate.step * rate.steps || 1;
+    const zero = at(0);
     const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
     const side = (unit, step2, kind) => b2`<div class="scale ${kind}" aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${step2 ? ticks.map((tick) => b2`<span style="bottom: ${tick / cost.steps * 100}%">${this.number(tick * step2, 0, decimals(step2))}</span>`) : A}
+                ${step2 ? [...ticks, ...cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" || tick > 0).map((tick) => b2`<span style="bottom: ${at(tick)}%">${this.number(tick * step2, 0, decimals(step2))}</span>`) : A}
             </div>`;
     const dense = columns.length > DENSE_FROM;
     const gap = dense ? 1 : 2;
@@ -2140,10 +2260,10 @@ var UtilityCostCard = class extends i4 {
                     @pointermove=${(event) => this.hover(event, columns.length)}
                     @pointerleave=${() => this.hovered = void 0}
                 >
-                    ${ticks.map((tick) => b2`<i class="grid" style="bottom: ${tick / cost.steps * 100}%"></i>`)}
+                    ${ticks.map((tick) => b2`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
                     ${columns.map(({ column, bill: columnBill }) => {
       const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
-      const bars = column.future ? A : this.segments(site, columnBill.segments, costTop, "height", false);
+      const bars = column.future ? A : cost.below ? this.stacks(site, columnBill, costTop, zero) : this.segments(site, columnBill.segments, costTop, "height", false);
       return opens && !column.future ? b2`<button
                                   type="button"
                                   class="column ${column.current ? "current" : ""}"
@@ -2161,7 +2281,7 @@ var UtilityCostCard = class extends i4 {
                               >
                                   <polyline
                                       points=${rates.map(
-      (point) => `${this.across(view.columns, point.at).toFixed(3)},${(100 - point.rate / rateTop * 100).toFixed(2)}`
+      (point) => `${this.across(view.columns, point.at).toFixed(3)},${(100 - zero - point.rate / rateTop * (100 - zero)).toFixed(2)}`
     ).join(" ")}
                                   />
                               </svg>` : A}
@@ -2185,9 +2305,23 @@ var UtilityCostCard = class extends i4 {
             </div>
         </div>`;
   }
+  /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */
+  stacks(site, bill, span, zero) {
+    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
+    const up = sum(bill.segments);
+    const down = sum(bill.against);
+    return b2`<span class="stack up" style="bottom: ${zero}%; height: ${up / span * 100}%"
+                >${this.segments(site, bill.segments, up || 1, "height", false)}</span
+            ><span class="stack down" style="top: ${100 - zero}%; height: ${down / span * 100}%"
+                >${this.segments(site, bill.against, down || 1, "height", false)}</span
+            >${up > 0 && down > 0 ? b2`<i class="net" style="bottom: ${zero + (up - down) / span * 100}%"></i>` : A}`;
+  }
   /** What the bar under the pointer holds: its cost by element and its consumption. */
   tip(site, part, column, bill, digits, across) {
-    const segments = bill.segments.filter((segment) => segment.value > 0);
+    const segments = [
+      ...bill.segments.filter((segment) => segment.value > 0),
+      ...bill.against.filter((segment) => segment.value > 0).map((segment) => ({ ...segment, value: -segment.value }))
+    ];
     const used = column.ledger.consumption;
     const side = across < 0.5 ? `left: ${(across + 1 / 48) * 100}%` : `right: ${(1 - across + 1 / 48) * 100}%`;
     return b2`<div class="tip" style=${side} aria-hidden="true">
@@ -2200,7 +2334,7 @@ var UtilityCostCard = class extends i4 {
                               >`
     ) : A}
             ${column.future || !shows(this.config, "show_usage") ? A : b2`<span
-                          ><span>${this.text("card.used")}</span
+                          ><span>${this.text(sells(site) ? "card.sold_total" : "card.used")}</span
                           ><span>${this.number(used, 0, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</span></span
                       >`}
         </div>`;
@@ -2404,13 +2538,13 @@ var UtilityCostCard = class extends i4 {
       parts.push(shows(config, "show_earlier") ? EARLIER_HEIGHT : LABEL_HEIGHT);
       const estimate = shows(config, "show_estimate");
       parts.push(
-        TOTAL_HEIGHT + (shows(config, "show_consumption") ? CONSUMPTION_HEIGHT : 0) + (estimate && !boxed ? ESTIMATE_LINE_HEIGHT : 0)
+        TOTAL_HEIGHT + (shows(config, "show_consumption") ? CONSUMPTION_HEIGHT : 0) + (this.twoSided() ? SIDES_HEIGHT : 0) + (estimate && !boxed ? ESTIMATE_LINE_HEIGHT : 0)
       );
       if (estimate && boxed) parts.push(ESTIMATE_HEIGHT);
     } else {
       parts.push(this.narrowable() && this.columns() < 12 ? COMPACT_NARROW_HEIGHT : COMPACT_HEIGHT);
     }
-    if (shows(config, "show_share")) parts.push(SHARE_HEIGHT);
+    if (shows(config, "show_share")) parts.push(SHARE_HEIGHT + (this.twoSided() ? AGAINST_HEIGHT : 0));
     if (shows(config, "show_chart")) parts.push(CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT);
     if (shows(config, "show_bill")) {
       parts.push(LIST_HEIGHT);
@@ -2418,6 +2552,15 @@ var UtilityCostCard = class extends i4 {
       parts.push(LEGEND_HEIGHT);
     }
     return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+  }
+  /**
+   * Whether the bill has two sides, costs and income, which give the head a line and the share bar a second bar. Known
+   * only once the site has been read, unlike the rest of the height.
+   */
+  twoSided() {
+    const hidden = this.config?.hidden_elements ?? [];
+    const shown2 = this.site?.elements.filter((element) => !hidden.includes(element.id)) ?? [];
+    return shown2.some((element) => element.income) && shown2.some((element) => !element.income);
   }
   /** Whether the estimate is drawn as its box: when the height follows the content, or is held high enough for the box. */
   boxed() {
@@ -2669,6 +2812,15 @@ var UtilityCostCard = class extends i4 {
                     font-size: 12.5px;
                     color: var(--secondary-text-color);
                 }
+                .sides {
+                    height: ${SIDES_HEIGHT}px;
+                    line-height: ${SIDES_HEIGHT}px;
+                    font-size: 12.5px;
+                    color: var(--secondary-text-color);
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
                 .estimate-line {
                     height: ${ESTIMATE_LINE_HEIGHT}px;
                     line-height: ${ESTIMATE_LINE_HEIGHT}px;
@@ -2804,10 +2956,10 @@ var UtilityCostCard = class extends i4 {
                     height: 100%;
                     background: var(--primary-color);
                 }
-                .change.up {
+                .change.worse {
                     color: var(--error-color, #db4437);
                 }
-                .change.down {
+                .change.better {
                     color: var(--success-color, #43a047);
                 }
                 .share {
@@ -2826,6 +2978,11 @@ var UtilityCostCard = class extends i4 {
                 .share-bar i {
                     display: block;
                     height: 100%;
+                }
+                .share-bar.against {
+                    height: ${AGAINST_HEIGHT - 3}px;
+                    margin-top: 3px;
+                    border-radius: 3px;
                 }
                 .chart {
                     --scale: 32px;
@@ -2912,6 +3069,31 @@ var UtilityCostCard = class extends i4 {
                 }
                 button.column {
                     cursor: pointer;
+                }
+                .stack {
+                    position: absolute;
+                    left: 0;
+                    right: 0;
+                    display: flex;
+                }
+                .stack.up {
+                    flex-direction: column-reverse;
+                }
+                .stack.down {
+                    flex-direction: column;
+                }
+                .column .net {
+                    position: absolute;
+                    left: -1px;
+                    right: -1px;
+                    height: 2px;
+                    margin-bottom: -1px;
+                    border-radius: 1px;
+                    background: var(--primary-text-color);
+                }
+                .grid.zero {
+                    border-top-color: var(--secondary-text-color);
+                    opacity: 0.8;
                 }
                 .plot:hover .column:hover {
                     filter: brightness(1.15);

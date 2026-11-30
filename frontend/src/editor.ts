@@ -8,13 +8,14 @@ import { LitElement, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
-import { DEFAULT_SCROLL_INDICATOR, DOMAIN, ELEMENT_COLOR_NAMES } from "./const";
+import { DEFAULT_SCROLL_INDICATOR, DOMAIN, ELEMENT_COLOR_NAMES, INCOME_COLOR_NAME } from "./const";
+import { colorPlace, defaultPositive } from "./cost";
 import { scrollIndicatorData, scrollIndicatorSchema, tidyScrollIndicator } from "./fade";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
 import { PERIODS } from "./periods";
 import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
-import { LINES, PARTS_SHOWN, TAX_MODES, shows } from "./types";
+import { LINES, PARTS_SHOWN, POSITIVES, TAX_MODES, shows } from "./types";
 import type { Site, UtilityCostCardConfig } from "./types";
 
 interface SchemaEntry {
@@ -43,6 +44,8 @@ function schema(site: Site | undefined, config: UtilityCostCardConfig, text: (ke
             schema: Object.keys(PARTS_SHOWN).map((name) => ({ name, selector: { boolean: {} } })),
         },
         select("tax", TAX_MODES, "editor.tax_"),
+        // Which side counts up matters only on a site that has income.
+        ...(site?.elements.some((element) => element.income) ? [select("positive", POSITIVES, "editor.positive_")] : []),
         // The bill's own setting, which a card without the bill has no use for.
         ...(shows(config, "show_bill") ? [select("lines", LINES, "editor.lines_")] : []),
         // Named by the site, so they are offered once the site has been read.
@@ -72,10 +75,16 @@ function schema(site: Site | undefined, config: UtilityCostCardConfig, text: (ke
                       type: "expandable",
                       title: text("editor.colors"),
                       // An element without a colour shows the one of its place, which a theme may have changed.
-                      schema: site.elements.map((element, index) => ({
+                      schema: site.elements.map((element) => ({
                           name: element.id,
                           label: element.name,
-                          selector: { ui_color: { default_color: ELEMENT_COLOR_NAMES[index % ELEMENT_COLOR_NAMES.length] } },
+                          selector: {
+                              ui_color: {
+                                  default_color: element.income
+                                      ? INCOME_COLOR_NAME
+                                      : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length],
+                              },
+                          },
                       })),
                   },
               ]
@@ -109,7 +118,11 @@ export class UtilityCostCardEditor extends LitElement {
         return html`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR) }}
+                .data=${{
+                    ...DEFAULTS,
+                    positive: this.site ? defaultPositive(this.site) : "costs",
+                    ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR),
+                }}
                 .schema=${schema(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry: SchemaEntry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
@@ -165,6 +178,10 @@ export class UtilityCostCardEditor extends LitElement {
             config.colors = Object.fromEntries(colors);
         } else {
             delete config.colors;
+        }
+        // The site's own default is left out too, so the card follows the site should its utility change.
+        if (this.site && config.positive === defaultPositive(this.site)) {
+            delete config.positive;
         }
         // The defaults are shown in the form but left out of the configuration.
         for (const [key, value] of Object.entries(DEFAULTS)) {

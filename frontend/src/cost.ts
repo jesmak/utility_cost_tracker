@@ -2,10 +2,10 @@
  * The bill as the card shows it: which elements and items are in it, with or without their tax, and the coloured
  * segments of a bar.
  */
-import { ELEMENT_COLORS } from "./const";
+import { ELEMENT_COLORS, INCOME_COLOR } from "./const";
 import { covers } from "./periods";
 import type { Period } from "./periods";
-import type { Amount, Lines, Site, SiteElement, SiteItem, TaxMode } from "./types";
+import type { Amount, Lines, Positive, Site, SiteElement, SiteItem, TaxMode } from "./types";
 
 /** What a site has counted over some time: each item before tax with its tax, and the consumption. */
 export interface Ledger {
@@ -30,6 +30,8 @@ export function add(ledger: Ledger, more: Ledger, factor = 1): Ledger {
 
 export interface Options {
     tax: TaxMode;
+    /** Which side of the bill counts up: the costs, or the income an income element brings in. */
+    positive: Positive;
     hidden: string[];
     picked: string[];
     /** The colours picked for elements, by their ids. */
@@ -44,7 +46,7 @@ const REMOVED_COLOR = "var(--secondary-text-color)";
 
 export interface ShownItem {
     item: SiteItem;
-    /** With tax when tax is in the prices. */
+    /** With tax when tax is in the prices, and negative on the side that doesn't count up. */
     value: number;
     /** The item's own colour when it is picked. */
     color?: string;
@@ -53,7 +55,9 @@ export interface ShownItem {
 export interface ShownElement {
     element: SiteElement;
     color: string;
-    /** With tax when tax is in the prices. */
+    /** 1 on the side that counts up, -1 on the other. */
+    sign: 1 | -1;
+    /** With tax when tax is in the prices, and negative on the side that doesn't count up. */
     value: number;
     items: ShownItem[];
 }
@@ -65,13 +69,30 @@ export interface Segment {
 }
 
 export interface Shown {
+    /** The side that counts up first, then the other. */
     elements: ShownElement[];
+    /** The side that counts up less the other, as are the tax and the total. */
     beforeTax: number;
     tax: number;
     /** With tax, unless tax is left out. */
     total: number;
-    /** An element's main colour for all of it but its picked items, which follow in their own. With tax, unless left out. */
+    /**
+     * The side that counts up: an element's main colour for all of it but its picked items, which follow in their own.
+     * With tax, unless left out.
+     */
     segments: Segment[];
+    /** The other side's, positive: income when costs count up, costs when income does. Empty on a site without income. */
+    against: Segment[];
+}
+
+/** Whether the element is on the side that counts up. */
+export function countsUp(element: SiteElement, positive: Positive): boolean {
+    return Boolean(element.income) === (positive === "income");
+}
+
+/** What a site's bill counts up by default: income on a site that produces, costs elsewhere. */
+export function defaultPositive(site: Site): Positive {
+    return site.utility === "electricity_production" ? "income" : "costs";
 }
 
 /** Whether an item belongs in a period's bill: a fixed fee only in periods as long as its own. */
@@ -79,9 +100,14 @@ export function inPeriod(item: SiteItem, period: Period): boolean {
     return item.kind !== "fixed_fee" || item.fee_period === null || covers(period, item.fee_period);
 }
 
+/** An element's place among the site's elements of its own kind, costs or income, which its colour goes by. */
+export function colorPlace(site: Site, element: SiteElement): number {
+    return site.elements.filter((other) => Boolean(other.income) === Boolean(element.income)).indexOf(element);
+}
+
 /**
- * An element's main colour: the one picked for it, or one by its place among all of the site's elements, so hiding one
- * doesn't recolour the rest. A picked colour is one of Home Assistant's named colours, as its colour picker gives them,
+ * An element's main colour: the one picked for it, the income colour for income, or one by its place among the site's
+ * cost elements, so hiding one doesn't recolour the rest. A picked colour is one of Home Assistant's named colours, as its colour picker gives them,
  * or any CSS colour.
  */
 export function elementColor(site: Site, element: SiteElement, colors: Record<string, string> = {}): string {
@@ -90,7 +116,7 @@ export function elementColor(site: Site, element: SiteElement, colors: Record<st
     if (picked && picked !== "default") {
         return /^[a-z-]+$/.test(picked) ? `var(--${picked}-color)` : picked;
     }
-    return ELEMENT_COLORS[site.elements.indexOf(element) % ELEMENT_COLORS.length];
+    return element.income ? INCOME_COLOR : ELEMENT_COLORS[colorPlace(site, element) % ELEMENT_COLORS.length];
 }
 
 /** A picked item's colour: its element's, mixed towards the text colour a step further for each picked item before it. */
@@ -106,11 +132,16 @@ export function itemColor(site: Site, item: SiteItem, picked: string[], colors?:
 }
 
 export function shown(site: Site, ledger: Ledger, period: Period, options: Options): Shown {
-    const result: Shown = { elements: [], beforeTax: 0, tax: 0, total: 0, segments: [] };
-    for (const element of site.elements) {
+    const result: Shown = { elements: [], beforeTax: 0, tax: 0, total: 0, segments: [], against: [] };
+    const sides = [
+        ...site.elements.filter((element) => countsUp(element, options.positive)),
+        ...site.elements.filter((element) => !countsUp(element, options.positive)),
+    ];
+    for (const element of sides) {
         if (options.hidden.includes(element.id)) {
             continue;
         }
+        const sign = countsUp(element, options.positive) ? 1 : -1;
         const color = elementColor(site, element, options.colors);
         const items: ShownItem[] = [];
         const picked: Segment[] = [];
@@ -125,7 +156,7 @@ export function shown(site: Site, ledger: Ledger, period: Period, options: Optio
             beforeTax += amount.amount;
             tax += amount.tax;
             const own = itemColor(site, item, options.picked, options.colors);
-            items.push({ item, value: amount.amount + (options.tax === "included" ? amount.tax : 0), color: own });
+            items.push({ item, value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0)), color: own });
             const part = amount.amount + (options.tax === "none" ? 0 : amount.tax);
             if (own) {
                 picked.push({ name: item.name, value: Math.max(part, 0), color: own });
@@ -133,18 +164,22 @@ export function shown(site: Site, ledger: Ledger, period: Period, options: Optio
                 rest += part;
             }
         }
-        result.elements.push({ element, color, value: beforeTax + (options.tax === "included" ? tax : 0), items });
-        result.segments.push({ name: element.name, value: Math.max(rest, 0), color }, ...picked);
-        result.beforeTax += beforeTax;
-        result.tax += tax;
+        result.elements.push({ element, color, sign, value: sign * (beforeTax + (options.tax === "included" ? tax : 0)), items });
+        (sign > 0 ? result.segments : result.against).push({ name: element.name, value: Math.max(rest, 0), color }, ...picked);
+        result.beforeTax += sign * beforeTax;
+        result.tax += sign * tax;
     }
     removedItems(site, ledger, options, result);
     result.total = result.beforeTax + (options.tax === "none" ? 0 : result.tax);
     return result;
 }
 
-/** What the period has of items removed from the site since, as an element of their own after the others. */
+/**
+ * What the period has of items removed from the site since, as an element of their own after the others. Their element
+ * isn't known, so they count as costs.
+ */
 function removedItems(site: Site, ledger: Ledger, options: Options, result: Shown): void {
+    const sign = options.positive === "costs" ? 1 : -1;
     const items: ShownItem[] = [];
     let beforeTax = 0;
     let tax = 0;
@@ -157,17 +192,27 @@ function removedItems(site: Site, ledger: Ledger, options: Options, result: Show
         tax += amount.tax;
         items.push({
             item: { ...removed, element: REMOVED, kind: "removed", fee_period: null },
-            value: amount.amount + (options.tax === "included" ? amount.tax : 0),
+            value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0)),
         });
     }
     if (!items.length) {
         return;
     }
     const element = { id: REMOVED, name: options.removed ?? "", tax: 0 };
-    result.elements.push({ element, color: REMOVED_COLOR, value: beforeTax + (options.tax === "included" ? tax : 0), items });
-    result.segments.push({ name: element.name, value: Math.max(beforeTax + (options.tax === "none" ? 0 : tax), 0), color: REMOVED_COLOR });
-    result.beforeTax += beforeTax;
-    result.tax += tax;
+    result.elements.push({
+        element,
+        color: REMOVED_COLOR,
+        sign,
+        value: sign * (beforeTax + (options.tax === "included" ? tax : 0)),
+        items,
+    });
+    (sign > 0 ? result.segments : result.against).push({
+        name: element.name,
+        value: Math.max(beforeTax + (options.tax === "none" ? 0 : tax), 0),
+        color: REMOVED_COLOR,
+    });
+    result.beforeTax += sign * beforeTax;
+    result.tax += sign * tax;
 }
 
 /** The items a bill lists under an element. */
@@ -192,14 +237,21 @@ export function atRate(site: Site, days: Ledger, share: number, feeShare: number
     return rest;
 }
 
+/** Whether the site's own meter is what it sells, so its average and its price now are what it is paid. */
+export function sells(site: Site): boolean {
+    return site.utility === "electricity_production";
+}
+
 /**
- * The average price paid per unit, in the price unit. Fixed fees are left out, as they don't follow the consumption and
- * come whole at a period's start, when little has been used. So are removed items, which may have been fees.
+ * The average price paid per unit, in the price unit, or on a site that sells, the average price it was paid. Fixed fees
+ * are left out, as they don't follow the consumption and come whole at a period's start, when little has been used. So
+ * are removed items, which may have been fees, and the side that isn't what the site's own meter measures.
  */
 export function averagePrice(site: Site, bill: Shown, consumption: number): number | undefined {
     const metered = bill.elements
+        .filter((element) => element.element.id !== REMOVED && Boolean(element.element.income) === sells(site))
         .flatMap((element) => element.items)
         .filter((item) => item.item.kind !== "fixed_fee" && item.item.kind !== "removed")
-        .reduce((sum, item) => sum + item.value, 0);
+        .reduce((sum, item) => sum + Math.abs(item.value), 0);
     return consumption > 0 ? (metered / consumption) * site.price_scale : undefined;
 }

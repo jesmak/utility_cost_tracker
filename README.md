@@ -29,6 +29,12 @@ of **cost elements**, the parts of the bill that share a tax rate, such as Energ
 - **A price per unit from a sensor:** a spot price, with a multiplier and an addition.
 - **A fixed fee** per day, month or year, such as a basic fee or a standing charge. A negative fee is a credit.
 
+An element can also be **income**, such as produced energy sold to the grid, read from a meter of its own. Its sensors
+show the income as a positive amount, and the site's total subtracts it. A site whose meter is the energy fed into the
+grid is set up with the utility electricity production, and its total is then what the production brought in after
+its costs. How a contract credits a surplus, or carries one over to the next bill, is left to the bill. The
+integration counts what each period itself brought in and cost.
+
 Prices are entered as the bill or the contract states them, with or without tax. A price per unit can apply always,
 in a time window (hours, weekdays and months), or at other times, whenever none of the element's windowed items
 applies. Day and night transfer, or a winter weekday tariff and the price at other times, are then items of their
@@ -62,19 +68,20 @@ Every setting can be changed later. A change applies from then on, and the total
 
 Added as an integration entry. Its settings are changed with Reconfigure.
 
-| Name                  | Type                                                      | Description                                                                                                                                  | Default          |
-| --------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Name                  | text                                                      | The name of the site and its device, such as Home electricity.                                                                               | required         |
-| Utility               | electricity, water, gas, district heating, something else | The cost elements a new site starts with (below), and the icon of its sensors.                                                               | electricity      |
-| Meter                 | sensor                                                    | A sensor with the meter's cumulative reading, such as the total energy imported in kWh or the water used in m³.                              | required         |
-| Conversion factor     | number                                                    | The reading is multiplied by this before any price, such as from gas m³ to kWh.                                                              | 1                |
-| Periods               | hour, day, week, month, year                              | Each item and total gets a sensor for each period chosen. A week starts on Monday.                                                           | day, month, year |
-| Price unit            | currency, hundredths of the currency                      | Whether prices are typed in the currency or in its hundredths, such as cents or öre per kWh. The price sensors show prices in the same unit. | currency         |
-| Symbol for hundredths | text                                                      | The symbol the price sensors use for a hundredth, such as c, öre or p. Only used when prices are in hundredths.                              | c                |
+| Name                  | Type                                                                              | Description                                                                                                                                                      | Default          |
+| --------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Name                  | text                                                                              | The name of the site and its device, such as Home electricity.                                                                                                   | required         |
+| Utility               | electricity, electricity production, water, gas, district heating, something else | The cost elements a new site starts with (below), and the icon of its sensors.                                                                                   | electricity      |
+| Meter                 | sensor                                                                            | A sensor with the meter's cumulative reading, such as the total energy imported in kWh, the energy exported for electricity production, or the water used in m³. | required         |
+| Conversion factor     | number                                                                            | The reading is multiplied by this before any price, such as from gas m³ to kWh.                                                                                  | 1                |
+| Periods               | hour, day, week, month, year                                                      | Each item and total gets a sensor for each period chosen. A week starts on Monday.                                                                               | day, month, year |
+| Price unit            | currency, hundredths of the currency                                              | Whether prices are typed in the currency or in its hundredths, such as cents or öre per kWh. The price sensors show prices in the same unit.                     | currency         |
+| Symbol for hundredths | text                                                                              | The symbol the price sensors use for a hundredth, such as c, öre or p. Only used when prices are in hundredths.                                                  | c                |
 
 A new site starts with the cost elements of its utility, named in Home Assistant's language and with no tax. They are Energy
-and Transfer for electricity, Water and Wastewater for water, Gas and Transfer for gas, Energy and Basic fee for district heating, and Costs for something else. They can
-be renamed, given a tax rate or removed like any other.
+and Transfer for electricity, Sold energy as income and Production transfer for electricity production, Water and
+Wastewater for water, Gas and Transfer for gas, Energy and Basic fee for district heating, and Costs for something
+else. They can be renamed, given a tax rate or removed like any other.
 
 ### Cost element
 
@@ -84,6 +91,7 @@ Added to a site with Add cost element.
 | -------- | ------ | ----------------------------------------------------------------------------------------------- | -------- |
 | Name     | text   | Such as Energy, Transfer, Water or Wastewater.                                                  | required |
 | Tax rate | number | The element's tax rate in per cent, such as value added tax. Each item says whether it's taxed. | 0        |
+| Income   | switch | What the site is paid, such as energy sold to the grid. The site's total subtracts it.          | off      |
 
 ### Item
 
@@ -153,6 +161,11 @@ A yearly fee is likewise only in the year's sensors. A fee that a contract state
 district heating's basic fee often is, is entered as a monthly fee of a twelfth of it, so the months show it too.
 
 The price sensors leave out items with a separate meter, as those aren't priced per unit of the site's meter.
+
+An income element's sensors and its items' show the income as a positive amount, and have an attribute `as_cost`
+with the same amount negative, as it counts in the site's total. The site's Total and Tax subtract the income and its
+tax. An income element's price now is what it pays per unit of the meter its items read, even a separate one, and is
+left out of the site's Price now, which stays what the site's own meter costs.
 
 ### How consumption is priced
 
@@ -225,6 +238,7 @@ the card is inside, even in a sections view.
 | `show_bill`        | boolean | The bill, with the elements, their items, the tax and the total. Without it, a legend tells the colours of the chart and the share bar, unless `show_legend` is off                                                                                                                                                        | `true`                                                                          |
 | `show_legend`      | boolean | The legend shown when the bill is off                                                                                                                                                                                                                                                                                      | `true`                                                                          |
 | `tax`              | string  | How tax is shown. `included` has it in every amount, `separate` shows amounts before tax and the tax on a row of its own, `none` leaves it out, the total included                                                                                                                                                         | `included`                                                                      |
+| `positive`         | string  | On a site with [income](#income), which side counts up, `costs` or `income`. The other side is subtracted from the total and drawn under zero in the chart. The editor offers it only on a site with income                                                                                                                | `income` on an electricity production site, otherwise `costs`                   |
 | `lines`            | string  | Which items the bill lists under their elements, `all`, only the `picked` ones, or `none`                                                                                                                                                                                                                                  | `all`                                                                           |
 | `hidden_elements`  | list    | Elements left out of the card, by their ids. A hidden element is out of the total, the chart and the estimate too. The editor lists them by name                                                                                                                                                                           |                                                                                 |
 | `picked_items`     | list    | Items given a [colour](#colours) of their own in the bill, the chart and the share bar, by their ids. The editor lists them by name                                                                                                                                                                                        |                                                                                 |
@@ -241,6 +255,18 @@ period and the total. Without the period switch the card stays on the period it 
 A site whose price doesn't vary, such as water at one price per cubic metre, has paid on average what it pays now.
 When the two read the same, the card shows the price once, and an estimate's average only when it differs from the
 average so far.
+
+### Income
+
+On a site with income, the total is the side that counts up less the other, and a line under it tells both, such as
+costs €79.10 · income €11.88. The bill lists the other side's elements last, with a minus. The share bar shows the
+shares of the side that counts up, with the other side as a thin bar under it on the same scale, so it shows how much
+of the one the other covers. Compared with the previous period, a lower total is shown as better when costs count up,
+and a higher one when income does.
+
+The average price leaves income out, so it stays what the site's meter cost. On an electricity production site, whose
+meter is the energy sold, the consumption is what was sold, the average is what it was paid on average, and the price
+in the head is the selling price now.
 
 ### The estimate
 
@@ -262,7 +288,9 @@ with the one before it instead.
 ### The chart
 
 A day is drawn by its hours, a week and a month by their days and a year by its weeks, each bar stacked by element.
-A year's first and last weeks are cut at the year's ends. The bar under way is marked on the baseline. The cost's scale is on the left. An hour has no chart. A
+A year's first and last weeks are cut at the year's ends. On a site with [income](#income), the side that counts up
+is stacked over zero and the other under it, with a mark at each bar's net. The bar under way is marked on the
+baseline. The cost's scale is on the left. An hour has no chart. A
 fixed fee belongs to no single hour or day, so a fee of a period longer than a bar's is left out of the bars, and the
 card says how much they leave out.
 
@@ -294,14 +322,16 @@ colors:
   01JEXAMPLETRANSFER0000000: "#8e24aa"
 ```
 
-An element without one gets one of four colours, used in turn, which can be set in a theme.
+An income element without one gets the income colour, and a cost element one of four colours, used in turn among
+the cost elements. Each can be set in a theme.
 
-| Variable                 | Default                           |
-| ------------------------ | --------------------------------- |
-| `--utility-cost-color-1` | the theme's `--primary-color`     |
-| `--utility-cost-color-2` | Home Assistant's `--purple-color` |
-| `--utility-cost-color-3` | the theme's `--success-color`     |
-| `--utility-cost-color-4` | the theme's `--warning-color`     |
+| Variable                      | Default                           |
+| ----------------------------- | --------------------------------- |
+| `--utility-cost-color-1`      | the theme's `--primary-color`     |
+| `--utility-cost-color-2`      | Home Assistant's `--purple-color` |
+| `--utility-cost-color-3`      | the theme's `--success-color`     |
+| `--utility-cost-color-4`      | the theme's `--warning-color`     |
+| `--utility-cost-income-color` | the theme's `--success-color`     |
 
 ### Sizes
 

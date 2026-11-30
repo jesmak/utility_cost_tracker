@@ -6,7 +6,7 @@ import type { Options } from "../src/cost";
 import { ledger, site } from "./site";
 
 const MONTH = ledger({ spot: 40, margin: 2, monthly: 3, transfer: 20, basic: 10 }, 500);
-const options = (changes: Partial<Options> = {}): Options => ({ tax: "included", hidden: [], picked: [], ...changes });
+const options = (changes: Partial<Options> = {}): Options => ({ tax: "included", positive: "costs", hidden: [], picked: [], ...changes });
 
 describe("the bill shown", () => {
     it("has tax in every price by default", () => {
@@ -131,4 +131,75 @@ it("ledgers add up, a part of one too", () => {
     expect(sum.items.spot.amount).toBeCloseTo(11);
     expect(sum.items.margin.tax).toBeCloseTo(0.1275);
     expect(sum.consumption).toBeCloseTo(5);
+});
+
+/** The made-up home selling what its panels make: sold energy as income, untaxed, read from a meter of its own. */
+function selling(utility = "electricity") {
+    const home = site();
+    home.utility = utility;
+    home.elements.push({ id: "sold", name: "Sold energy", tax: 0, income: true });
+    home.items.push({ ...home.items[0], id: "sold", element: "sold", name: "Spot price less commission" });
+    return home;
+}
+
+const SOLD = { ...ledger({ spot: 40, margin: 2, monthly: 3, transfer: 20, basic: 10 }, 500), consumption: 500 };
+SOLD.items.sold = { amount: 15, tax: 0 };
+
+describe("income", () => {
+    it("is subtracted when costs count up, last in the bill and under zero", () => {
+        const bill = shown(selling(), SOLD, "month", options({ tax: "none" }));
+        expect(bill.elements.map((element) => [element.element.id, element.sign, element.value])).toEqual([
+            ["energy", 1, expect.closeTo(45)],
+            ["transfer", 1, expect.closeTo(30)],
+            ["sold", -1, expect.closeTo(-15)],
+        ]);
+        expect(bill.elements[2].items[0].value).toBeCloseTo(-15);
+        expect(bill.total).toBeCloseTo(60);
+        expect(bill.segments.map((segment) => segment.name)).toEqual(["Energy", "Transfer"]);
+        expect(bill.against.map((segment) => [segment.name, segment.value])).toEqual([["Sold energy", expect.closeTo(15)]]);
+    });
+
+    it("counts up first when it is the positive side, and the costs are subtracted", () => {
+        const bill = shown(selling(), SOLD, "month", options({ tax: "none", positive: "income" }));
+        expect(bill.elements.map((element) => [element.element.id, element.value])).toEqual([
+            ["sold", expect.closeTo(15)],
+            ["energy", expect.closeTo(-45)],
+            ["transfer", expect.closeTo(-30)],
+        ]);
+        expect(bill.total).toBeCloseTo(-60);
+        expect(bill.segments.map((segment) => segment.name)).toEqual(["Sold energy"]);
+        expect(bill.against.map((segment) => segment.name)).toEqual(["Energy", "Transfer"]);
+    });
+
+    it("subtracts its tax from the bill's, at its own rate", () => {
+        const home = selling();
+        home.elements[2].tax = 25.5;
+        const taxed = { ...SOLD, items: { ...SOLD.items, sold: { amount: 15, tax: 15 * 0.255 } } };
+        const bill = shown(home, taxed, "month", options());
+        expect(bill.tax).toBeCloseTo((75 - 15) * 0.255);
+        expect(bill.total).toBeCloseTo((75 - 15) * 1.255);
+    });
+
+    it("is left out of the average price paid, and is the average on a site that sells", () => {
+        const consumer = selling();
+        expect(averagePrice(consumer, shown(consumer, SOLD, "month", options({ tax: "none" })), 500)).toBeCloseTo((62 / 500) * 100);
+        const producer = selling("electricity_production");
+        expect(averagePrice(producer, shown(producer, SOLD, "month", options({ tax: "none", positive: "income" })), 500)).toBeCloseTo(
+            (15 / 500) * 100,
+        );
+    });
+
+    it("has a colour of its own, and leaves the costs their colours in turn", () => {
+        const home = selling();
+        home.elements.splice(0, 0, home.elements.pop()!);
+        const bill = shown(home, SOLD, "month", options());
+        const colors = Object.fromEntries(bill.elements.map((element) => [element.element.id, element.color]));
+        expect(colors.sold).toContain("--utility-cost-income-color");
+        expect(colors.energy).toContain("--utility-cost-color-1");
+        expect(colors.transfer).toContain("--utility-cost-color-2");
+    });
+
+    it("leaves a site without income with nothing against it", () => {
+        expect(shown(site(), MONTH, "month", options()).against).toEqual([]);
+    });
 });
