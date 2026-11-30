@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import UtilityCostConfigEntry
-from .const import CONF_ELEMENT, CONF_UTILITY, DOMAIN, ICONS
+from .const import CONF_UTILITY, DOMAIN, ICONS
 from .tariff import KIND_FIXED_FEE, covers
 from .tracker import Tracker
 
@@ -21,9 +21,9 @@ SITE_VALUES = ("tax", "total")
 # Only the totals of the site and of each element start enabled, so a site doesn't begin with a sensor for everything.
 # The items, the breakdowns and the prices are counted all the same, so one enabled later shows its period so far.
 ENABLED_BY_DEFAULT = ("total",)
-# An income element's sensors and its items' show the income positive, and this attribute the same amount negative, as
-# it counts in the site's total.
-AS_COST = "as_cost"
+# Every element's and item's sensor has its amount negative too, for wherever a cost or an income is wanted that way
+# round, without a template.
+NEGATIVE_VALUE = "negative_value"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UtilityCostConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
@@ -101,21 +101,15 @@ class SiteCost(CostSensor):
 class PartCost(CostSensor):
     """An element's or an item's cost, or its income when the element is income."""
 
-    def __init__(self, tracker: Tracker, key: str, period: str, element_id: str) -> None:
-        super().__init__(tracker, key, period)
-        self._income = next(element.income for element in tracker.site.elements if element.element_id == element_id)
-
     @property
-    def extra_state_attributes(self) -> dict[str, float] | None:
-        if not self._income:
-            return None
+    def extra_state_attributes(self) -> dict[str, float]:
         value = self.native_value
-        return {AS_COST: -value if value else 0.0}
+        return {NEGATIVE_VALUE: -value if value else 0.0}
 
 
 class ElementCost(PartCost):
     def __init__(self, tracker: Tracker, subentry: ConfigSubentry, period: str, value: str) -> None:
-        super().__init__(tracker, f"{subentry.subentry_id}_{value}", period, subentry.subentry_id)
+        super().__init__(tracker, f"{subentry.subentry_id}_{value}", period)
         self._element_id = subentry.subentry_id
         self._value = value
         self._attr_translation_key = f"element_{value}_{period}"
@@ -129,7 +123,7 @@ class ElementCost(PartCost):
 
 class ItemCost(PartCost):
     def __init__(self, tracker: Tracker, subentry: ConfigSubentry, period: str) -> None:
-        super().__init__(tracker, subentry.subentry_id, period, subentry.data[CONF_ELEMENT])
+        super().__init__(tracker, subentry.subentry_id, period)
         self._item_id = subentry.subentry_id
         self._attr_entity_registry_enabled_default = False
         self._attr_translation_key = f"item_{period}"

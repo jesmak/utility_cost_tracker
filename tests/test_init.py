@@ -173,7 +173,7 @@ async def test_the_price_unit_comes_from_the_meter_when_the_site_was_saved_witho
     assert hass.states.get(entity_id).attributes["unit_of_measurement"] == "EUR/kWh"
 
 
-async def test_an_income_element_s_sensors_show_it_positive_and_as_a_cost_negative(
+async def test_an_income_element_s_sensors_show_it_positive_and_every_part_s_negative_value_too(
     hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:
     freezer.move_to(datetime(2026, 11, 25, 12, 0, tzinfo=TZ))
@@ -190,10 +190,12 @@ async def test_an_income_element_s_sensors_show_it_positive_and_as_a_cost_negati
     assert sensor(hass, f"{id_}_energy_usage_day") == pytest.approx(income)
     registry = er.async_get(hass)
     state = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_energy_total_day"))
-    assert state.attributes["as_cost"] == pytest.approx(-income * 1.255)
+    assert state.attributes["negative_value"] == pytest.approx(-income * 1.255)
     spot = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_spot_day"))
-    assert spot.attributes["as_cost"] == pytest.approx(-2 * 20 * 0.01)
-    # A cost element's sensors have no such attribute.
+    assert spot.attributes["negative_value"] == pytest.approx(-2 * 20 * 0.01)
+    # A cost element's sensors have it too, and the site's total, which is the sum of both sides, doesn't.
     transfer = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_transfer_total_day"))
-    assert "as_cost" not in transfer.attributes
+    assert transfer.attributes["negative_value"] == pytest.approx(-0.08 * 1.255)
+    total = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_total_day"))
+    assert "negative_value" not in total.attributes
     assert sensor(hass, f"{id_}_total_day") == pytest.approx((0.08 - income) * 1.255)

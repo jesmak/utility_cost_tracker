@@ -162,8 +162,9 @@ district heating's basic fee often is, is entered as a monthly fee of a twelfth 
 
 The price sensors leave out items with a separate meter, as those aren't priced per unit of the site's meter.
 
-An income element's sensors and its items' show the income as a positive amount, and have an attribute `as_cost`
-with the same amount negative, as it counts in the site's total. The site's Total and Tax subtract the income and its
+An income element's sensors and its items' show the income as a positive amount. Every element's and item's sensor,
+cost or income, has an attribute `negative_value` with the same amount negative, for wherever it is wanted that way
+round without a template. The site's Total and Tax subtract the income and its
 tax. An income element's price now is what it pays per unit of the meter its items read, even a separate one, and is
 left out of the site's Price now, which stays what the site's own meter costs.
 
