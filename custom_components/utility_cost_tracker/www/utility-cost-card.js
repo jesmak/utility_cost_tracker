@@ -3151,6 +3151,19 @@ var UtilityCostCard = class extends i4 {
                 .tip > span > b {
                     color: var(--primary-text-color);
                 }
+                /* A name too long for the tip wraps under itself, not under its dot, and its amount stays on the right. */
+                .tip > span > :first-child {
+                    display: flex;
+                    min-width: 0;
+                    white-space: normal;
+                }
+                .tip > span > :first-child > .dot {
+                    flex: none;
+                    margin-top: 4px;
+                }
+                .tip > span > :last-child {
+                    flex: none;
+                }
                 .tip .dot {
                     display: inline-block;
                     width: 7px;
