@@ -797,9 +797,11 @@ export class UtilityCostCard extends LitElement {
                         >`,
                 )}
             </div>
-            <div class="note">
-                ${Math.abs(fees) > 0.005 ? this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees)) : nothing}
-            </div>
+            ${
+                Math.abs(fees) > 0.005
+                    ? html`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>`
+                    : nothing
+            }
         </div>`;
     }
 

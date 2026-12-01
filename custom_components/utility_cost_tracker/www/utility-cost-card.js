@@ -2327,9 +2327,7 @@ var UtilityCostCard = class extends i4 {
       )
     )}
             </div>
-            <div class="note">
-                ${Math.abs(fees) > 5e-3 ? this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees)) : A}
-            </div>
+            ${Math.abs(fees) > 5e-3 ? b2`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>` : A}
         </div>`;
   }
   /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */

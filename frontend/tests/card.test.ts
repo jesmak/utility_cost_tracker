@@ -193,6 +193,12 @@ describe("the card", () => {
         expect(text(element, ".note")).toBe("Fixed fees of €16.32 are not in the bars");
     });
 
+    it("leaves the note out when the bars hold the whole bill, so it takes no room", async () => {
+        const element = await card({ show_estimate: false, period: "day" });
+        expect(all(element, ".column").length).toBeGreaterThan(0);
+        expect(all(element, ".note")).toEqual([]);
+    });
+
     it("lists removed items under a heading of their own, on a site with one element too", async () => {
         const removed = [{ id: "old", name: "Old fee", cost_statistic: "old_cost", tax_statistic: "old_tax" }];
         const single = () => {
