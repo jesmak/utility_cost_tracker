@@ -337,8 +337,14 @@
       "item_week": { "name": "{name} tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
       "item_month": { "name": "{name} tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
       "item_year": { "name": "{name} tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
-      "site_price": { "name": "Hinta nyt" },
-      "element_price": { "name": "{name}, hinta nyt" }
+      "site_price": {
+        "name": "Hinta nyt",
+        "state_attributes": { "prices_today": { "name": "Hinnat tänään" }, "prices_tomorrow": { "name": "Hinnat huomenna" } }
+      },
+      "element_price": {
+        "name": "{name}, hinta nyt",
+        "state_attributes": { "prices_today": { "name": "Hinnat tänään" }, "prices_tomorrow": { "name": "Hinnat huomenna" } }
+      }
     }
   }
 }

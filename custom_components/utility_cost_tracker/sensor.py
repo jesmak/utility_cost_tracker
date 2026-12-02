@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigSubentry
@@ -13,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import UtilityCostConfigEntry
 from .const import CONF_UTILITY, DOMAIN, ICONS
+from .forecast import TODAY, TOMORROW
 from .tariff import KIND_FIXED_FEE, covers
 from .tracker import Tracker
 
@@ -138,6 +140,8 @@ class PriceSensor(TrackerSensor):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 4
     _attr_entity_registry_enabled_default = False
+    # The forecast changes every slot and is a few hundred entries, so it is left out of the database.
+    _unrecorded_attributes = frozenset({TODAY, TOMORROW})
     # A time window's price starts and ends with the clock.
     _clock = True
 
@@ -153,6 +157,12 @@ class PriceSensor(TrackerSensor):
     def native_value(self) -> float | None:
         """The price in the unit the site's prices are typed in."""
         return self._tracker.shown_prices().get(self._ref)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[dict[str, Any]]] | None:
+        """The coming prices, when the price sensors give a forecast."""
+        coming = self._tracker.forecast().get(self._ref)
+        return coming if coming and coming[TODAY] else None
 
 
 class SitePrice(PriceSensor):

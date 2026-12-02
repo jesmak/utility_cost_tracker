@@ -337,8 +337,14 @@
       "item_week": { "name": "{name} this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
       "item_month": { "name": "{name} this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
       "item_year": { "name": "{name} this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
-      "site_price": { "name": "Price now" },
-      "element_price": { "name": "{name} price now" }
+      "site_price": {
+        "name": "Price now",
+        "state_attributes": { "prices_today": { "name": "Prices today" }, "prices_tomorrow": { "name": "Prices tomorrow" } }
+      },
+      "element_price": {
+        "name": "{name} price now",
+        "state_attributes": { "prices_today": { "name": "Prices today" }, "prices_tomorrow": { "name": "Prices tomorrow" } }
+      }
     }
   }
 }

@@ -294,12 +294,16 @@ class Ledger:
         return Totals(items=items, elements=elements, tax=tax, total=total)
 
     def current_prices(self, moment: datetime, sensor_prices: Callable[[Item], float | None]) -> dict[str, float | None]:
-        """The price per unit now, with tax, per element and as "total", in the currency.
+        """The price per unit now, with tax, per element and as "total", in the currency."""
+        return self.prices_at(moment, lambda item: self.price_of(item, sensor_prices))
+
+    def prices_at(self, moment: datetime, entered: Callable[[Item], float | None]) -> dict[str, float | None]:
+        """The price per unit at a moment, with tax, per element and as "total", from each item's price as entered.
 
         A cost element's price is that of the site's own meter. An income element's is what it pays per unit of the
         meters its items read, as those are usually a meter of their own, and it is left out of the total, which is what
         the site's own meter costs. An element whose price can't be known (a sensor without a price yet) is None, and so
-        is the total when it is a cost element.
+        is the total when it is a cost element. Nothing is stored, so a forecast can ask about any moment.
         """
         prices: dict[str, float | None] = {}
         for element in self.site.elements:
@@ -311,11 +315,11 @@ class Ledger:
                     continue
                 if not self.site.applies(item, moment):
                     continue
-                entered = self.price_of(item, sensor_prices)
-                if entered is None or price is None:
+                price_entered = entered(item)
+                if price_entered is None or price is None:
                     price = None
                     continue
-                unit = self.site.before_tax(item, entered) * (1 + self.site.tax_rate(item))
+                unit = self.site.before_tax(item, price_entered) * (1 + self.site.tax_rate(item))
                 price += unit * self.site.consumption_factor(item)
             prices[element.element_id] = price
         values = [prices[element.element_id] for element in self.site.elements if not element.income]

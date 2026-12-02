@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -44,6 +47,7 @@ from .const import (
     SUBENTRY_ELEMENT,
     SUBENTRY_ITEM,
 )
+from .forecast import Slot, forecast, slots_of, slots_of_entries
 from .history import async_write
 from .tariff import PERIODS, TIME_ALWAYS, Element, Item, Ledger, Site, Window
 
@@ -52,6 +56,13 @@ _LOGGER = logging.getLogger(__name__)
 # Saving is delayed so a meter that reports every few seconds doesn't write the disk as often. Readings and amounts
 # are saved together, so whatever a crash loses is counted again from the stored reading, not lost or doubled.
 SAVE_DELAY = 30
+
+# Home Assistant's own Nord Pool integration gives its prices only through an action, with its days in Oslo time,
+# and in the currency per MWh where its sensors are per kWh. Its sensors' unique ids are "<area>-<key>". Checked
+# against Home Assistant 2026.11.3's nordpool on 2026-12-02.
+NORDPOOL = "nordpool"
+NORDPOOL_ZONE = dt_util.get_time_zone("Europe/Oslo")
+NORDPOOL_PER_UNIT = 1000
 
 
 def number(state: State | None) -> float | None:
@@ -126,6 +137,13 @@ class Tracker:
         self._unsubscribe: list[CALLBACK_TYPE] = []
         # The removed items with statistics, looked up once, as removing an item reloads the site.
         self.removed: list[dict[str, str]] | None = None
+        # Each price sensor's forecast, kept through a failed fetch, as the prices it has are still right.
+        self.spot: dict[str, list[Slot]] = {}
+        self._refreshing = False
+        # A change that came while a read was under way, so another read follows it.
+        self._stale = False
+        # The entities whose change may change the forecast: the price sensors, and Nord Pool's word that tomorrow is out.
+        self._forecast_sources: set[str] = set()
 
     @property
     def site(self) -> Site:
@@ -141,11 +159,14 @@ class Tracker:
             if value is not None:
                 self.ledger.read(source, value, dt_util.now(), self.sensor_price)
         self._changed()
-        watched = self.site.sources() | {item.price_entity for item in self.site.items if item.price_entity}
+        prices = {item.price_entity for item in self.site.items if item.price_entity}
+        self._forecast_sources = prices | {available for entity_id in prices if (available := self._nordpool_available(entity_id))}
+        watched = self.site.sources() | self._forecast_sources
         if watched:
             self._unsubscribe.append(async_track_state_change_event(self.hass, sorted(watched), self._state_changed))
         # Every minute: periods start on the hour, and a schedule's price may change at any minute.
         self._unsubscribe.append(async_track_time_change(self.hass, self._tick, second=0))
+        self._unsubscribe.append(async_at_started(self.hass, callback(lambda hass: self._refresh_spot())))
 
     async def async_stop(self) -> None:
         for unsubscribe in self._unsubscribe:
@@ -162,10 +183,101 @@ class Tracker:
     def current_prices(self) -> dict[str, float | None]:
         return self.ledger.current_prices(dt_util.now(), self.sensor_price)
 
+    def _scale(self) -> float:
+        return 100 if self.entry.data.get(CONF_PRICE_UNIT) == "hundredths" else 1
+
     def shown_prices(self) -> dict[str, float | None]:
         """The current prices in the unit the site's prices are typed in."""
-        scale = 100 if self.entry.data.get(CONF_PRICE_UNIT) == "hundredths" else 1
-        return {key: None if price is None else price * scale for key, price in self.current_prices().items()}
+        return {key: None if price is None else price * self._scale() for key, price in self.current_prices().items()}
+
+    def forecast(self) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """The coming prices per element and in total, in the unit the site's prices are typed in."""
+        now = dt_util.now()
+        return forecast(self.ledger, self.spot, now, self._scale(), now.date())
+
+    @callback
+    def _refresh_spot(self) -> None:
+        """Read the price sensors' forecasts again, unless a read is already under way.
+
+        Not before Home Assistant has started, as a price integration may not be set up yet, and its sensors change
+        state while it is. The first read is made once it has started.
+        """
+        if self.hass.state is not CoreState.running or not any(item.price_entity for item in self.site.items):
+            return
+        if self._refreshing:
+            self._stale = True
+            return
+        self._refreshing = True
+        self.entry.async_create_background_task(self.hass, self._async_refresh_spot(), f"{DOMAIN} forecast")
+
+    async def _async_refresh_spot(self) -> None:
+        try:
+            for entity_id in sorted({item.price_entity for item in self.site.items if item.price_entity}):
+                slots = await self._async_spot(entity_id)
+                if slots is not None:
+                    self.spot[entity_id] = slots
+                elif not self._is_nordpool(entity_id):
+                    # A sensor whose attributes no longer carry a forecast has none. Nord Pool's last one stays.
+                    self.spot.pop(entity_id, None)
+        finally:
+            self._refreshing = False
+        self._notify()
+        if self._stale:
+            self._stale = False
+            self._refresh_spot()
+
+    def _is_nordpool(self, entity_id: str) -> bool:
+        entry = er.async_get(self.hass).async_get(entity_id)
+        return entry is not None and entry.platform == NORDPOOL
+
+    async def _async_spot(self, entity_id: str) -> list[Slot] | None:
+        state = self.hass.states.get(entity_id)
+        if state is not None and (slots := slots_of(state.attributes)) is not None:
+            return slots
+        if self._is_nordpool(entity_id):
+            return await self._async_nordpool(entity_id)
+        return None
+
+    def _nordpool_available(self, entity_id: str) -> str | None:
+        """Nord Pool's Tomorrow price available sensor of the price sensor's area, when the price sensor is Nord Pool's."""
+        registry = er.async_get(self.hass)
+        registered = registry.async_get(entity_id)
+        if registered is None or registered.platform != NORDPOOL:
+            return None
+        area = registered.unique_id.split("-", 1)[0]
+        return registry.async_get_entity_id("binary_sensor", NORDPOOL, f"{area}-tomorrow_price_available")
+
+    async def _async_nordpool(self, entity_id: str) -> list[Slot] | None:
+        """Today's prices and, once out, tomorrow's, from Nord Pool's action. It answers from what the integration
+        already holds and asks Nord Pool's API for any other day, so tomorrow is asked only once its sensor says it
+        is out."""
+        registered = er.async_get(self.hass).async_get(entity_id)
+        if registered is None or registered.config_entry_id is None:
+            return None
+        area = registered.unique_id.split("-", 1)[0]
+        today = dt_util.now(NORDPOOL_ZONE).date()
+        days = [today]
+        available = self._nordpool_available(entity_id)
+        if available and self.hass.states.is_state(available, STATE_ON):
+            days.append(date.fromordinal(today.toordinal() + 1))
+        entries: list[tuple[datetime, datetime | None, float]] = []
+        for day in days:
+            try:
+                response = await self.hass.services.async_call(
+                    NORDPOOL,
+                    "get_prices_for_date",
+                    {"config_entry": registered.config_entry_id, "date": day.isoformat(), "areas": [area]},
+                    blocking=True,
+                    return_response=True,
+                )
+            except HomeAssistantError as error:
+                _LOGGER.warning("Nord Pool's prices for %s couldn't be read for the forecast: %s", day, error)
+                return None
+            for price in (response or {}).get(area, []):
+                entries.append(
+                    (datetime.fromisoformat(price["start"]), datetime.fromisoformat(price["end"]), price["price"] / NORDPOOL_PER_UNIT)
+                )
+        return slots_of_entries(entries)
 
     def meter_unit(self) -> str | None:
         """The meter's unit as it is now, or as it was when the site was saved."""
@@ -191,6 +303,8 @@ class Tracker:
     @callback
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         entity_id = event.data["entity_id"]
+        if entity_id in self._forecast_sources:
+            self._refresh_spot()
         if entity_id in self.site.sources():
             value = number(event.data["new_state"])
             if value is not None:

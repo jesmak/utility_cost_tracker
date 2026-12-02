@@ -180,6 +180,44 @@ priced at the price in force when its reading arrives, which a spot price changi
 
 Consumption from while Home Assistant was down is priced as one reading when it is back, at the prices in force then.
 
+### The price forecast
+
+When a site's spot price sensor knows the coming prices, the price sensors show them too, with every item of the
+bill added, such as the day and night transfer, the taxes and the margin. A charging planner, a heat pump automation or a chart
+can then steer by what a unit really costs, not by the spot price alone. The forecast is in two attributes,
+`prices_today` and `prices_tomorrow`, on Price now and on each element's price now. Enable those sensors to get it.
+
+```yaml
+prices_today:
+  - time: "2026-12-02T23:00:00+02:00"
+    price: 15.6815
+  - time: "2026-12-02T23:15:00+02:00"
+    price: 15.1027
+prices_tomorrow: []
+```
+
+Each entry is a slot's start and its price per unit with tax, in the site's price unit, from the slot under way on.
+`prices_tomorrow` stays empty until the next day's prices are out. This is the same shape as
+[EV Smart Charging](https://github.com/jonasbkarlsson/ev_smart_charging) reads, so it and anything else that reads
+it can use Price now as its price sensor.
+
+The coming spot prices are read from the price sensor of the site's spot price item, and nothing needs setting up:
+
+- **A sensor that carries them in its attributes:** a pair of lists `prices_today` and `prices_tomorrow`, `raw_today`
+  and `raw_tomorrow`, or `today_interval_prices` and `tomorrow_interval_prices`, or one list `prices`, `data` or
+  `forecast`, each entry with its start (`time`, `start`, `hour`, `start_time` or `datetime`, with its offset) and its
+  price (`price`, `value`, `price_ct_per_kwh` or `electricity_price`). These are the names EV Smart Charging
+  recognises.
+- **Home Assistant's own Nord Pool integration.** Its sensors carry no prices to come, so they are asked from its
+  `nordpool.get_prices_for_date` action, today's and, once its Tomorrow price available sensor is on, tomorrow's.
+  The forecast asks only for days the integration already holds, which it answers without a request to Nord Pool.
+- **Anything else** through a template sensor that writes the prices in the shape above.
+
+Each slot is priced as it stands at its start, by the time windows in force then, so a window that starts inside a
+slot shows from the next one. The forecast uses the prices set in the site as they are now, and a price changed later
+applies from the moment it is changed. It ends where the spot price's own forecast does, and a site priced by
+constants alone has none. The attributes are left out of the database, as they change every slot.
+
 ## Statistics
 
 Besides the sensors, the integration writes long-term statistics of its own for every item, whether or not the item's
