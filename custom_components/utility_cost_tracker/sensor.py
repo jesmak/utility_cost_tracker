@@ -140,7 +140,7 @@ class PriceSensor(TrackerSensor):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 4
     _attr_entity_registry_enabled_default = False
-    # The forecast changes every slot and is a few hundred entries, so it is left out of the database.
+    # The forecast is a few hundred entries, so it is left out of the database.
     _unrecorded_attributes = frozenset({TODAY, TOMORROW})
     # A time window's price starts and ends with the clock.
     _clock = True

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
 from .tariff import KIND_SENSOR, Item, Ledger
@@ -96,12 +96,12 @@ def _price_at(slots: list[Slot], moment: datetime) -> float | None:
 def forecast(
     ledger: Ledger, spot: Mapping[str, list[Slot]], now: datetime, scale: float, today: date
 ) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    """Each element's price and the total from the slot under way on, split into today's and tomorrow's, in the unit
-    the site's prices are typed in (scale 100 for hundredths).
+    """Each element's price and the total, all of today's and tomorrow's, in the unit the site's prices are typed in
+    (scale 100 for hundredths).
 
     The slots are those of the first sensor-priced item's forecast, and each is priced as it stands at its start, so a
-    time window that begins inside a slot shows from the next one. The forecast ends where any sensor's does, as a
-    price that isn't known can't be added up. A site with no sensor-priced item has no forecast, as its prices change
+    time window that begins inside a slot shows from the next one. A slot is left out where any sensor has no price, as
+    a price that isn't known can't be added up. A site with no sensor-priced item has no forecast, as its prices change
     only with its time windows.
     """
     sensor_items = [item for item in ledger.site.items if item.kind == KIND_SENSOR and item.price_entity]
@@ -109,9 +109,10 @@ def forecast(
     result: dict[str, dict[str, list[dict[str, Any]]]] = {key: {TODAY: [], TOMORROW: []} for key in keys}
     if not sensor_items or any(not spot.get(item.price_entity or "") for item in sensor_items):
         return result
+    midnight = datetime.combine(today, time(), now.tzinfo)
     tomorrow = date.fromordinal(today.toordinal() + 1)
     for slot in spot[sensor_items[0].price_entity or ""]:
-        if slot.end <= now:
+        if slot.end <= midnight:
             continue
         # A source may give its times in another zone (Nord Pool's are in CET), and time windows are local.
         start = slot.start.astimezone(now.tzinfo)
@@ -123,7 +124,7 @@ def forecast(
 
         prices = ledger.prices_at(start, entered)
         if any(prices[key] is None for key in keys):
-            break
+            continue
         bucket = TODAY if start.date() <= today else TOMORROW if start.date() == tomorrow else None
         if bucket is None:
             break

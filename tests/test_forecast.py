@@ -111,13 +111,16 @@ def test_the_coming_slots_priced_with_the_sites_items() -> None:
     spot = {SPOT: quarters(at(2026, 12, 2, 21, 30), [0.10, 0.20, 0.30, 0.40, 0.50, 0.60])}
     result = forecast(Ledger(SITE), spot, at(2026, 12, 2, 21, 50), 100, date(2026, 12, 2))
 
-    # The slot that has ended is left out, the one under way is in.
+    # All of today is in, the slots that have ended too.
     times = [slot["time"] for slot in result["total"][TODAY]]
-    assert times == [at(2026, 12, 2, 21, 45).isoformat(), *[at(2026, 12, 2, 22, m).isoformat() for m in (0, 15, 30, 45)]]
-    assert result["energy"][TODAY][0]["price"] == pytest.approx(energy(0.20))
+    assert times == [
+        *[at(2026, 12, 2, 21, m).isoformat() for m in (30, 45)],
+        *[at(2026, 12, 2, 22, m).isoformat() for m in (0, 15, 30, 45)],
+    ]
+    assert result["energy"][TODAY][1]["price"] == pytest.approx(energy(0.20))
     # Day transfer until 22, night transfer from then on.
-    assert [slot["price"] for slot in result["transfer"][TODAY]] == pytest.approx([4.0 * 1.255] + [2.0 * 1.255] * 4)
-    assert result["total"][TODAY][1]["price"] == pytest.approx(energy(0.30) + 2.0 * 1.255)
+    assert [slot["price"] for slot in result["transfer"][TODAY]] == pytest.approx([4.0 * 1.255] * 2 + [2.0 * 1.255] * 4)
+    assert result["total"][TODAY][2]["price"] == pytest.approx(energy(0.30) + 2.0 * 1.255)
     assert result["total"][TOMORROW] == []
 
 
@@ -153,6 +156,20 @@ def test_a_forecast_ends_where_any_price_sensors_does() -> None:
     spot = {SPOT: quarters(start, [1, 1, 1]), other: quarters(start, [2])}
     result = forecast(Ledger(site), spot, start, 1, date(2026, 12, 2))
     assert [slot["price"] for slot in result["total"][TODAY]] == [3]
+
+
+def test_a_price_sensor_without_the_past_hours_doesnt_end_the_forecast() -> None:
+    other = "sensor.other_spot"
+    site = Site(
+        consumption_entity=METER,
+        periods=("day",),
+        elements=(Element("energy", 0),),
+        items=(Item("a", "energy", KIND_SENSOR, price_entity=SPOT), Item("b", "energy", KIND_SENSOR, price_entity=other)),
+    )
+    start = at(2026, 12, 2, 12)
+    spot = {SPOT: quarters(start, [1, 1]), other: quarters(start + timedelta(minutes=15), [2])}
+    result = forecast(Ledger(site), spot, start, 1, date(2026, 12, 2))
+    assert [slot["time"] for slot in result["total"][TODAY]] == [(start + timedelta(minutes=15)).isoformat()]
 
 
 def test_the_forecast_leaves_the_last_known_sensor_price_alone() -> None:
@@ -253,16 +270,37 @@ async def test_core_nord_pools_prices_from_its_action(hass: HomeAssistant, entry
     entry_id, _ = await nord_pool(hass, True, answer)
     await setup(hass, entry)
 
-    # 23:50 in Helsinki is 22:50 in Oslo, so Nord Pool's today is the 2nd, and tomorrow is asked as it is out.
+    # 23:50 in Helsinki is 22:50 in Oslo, so Nord Pool's today is the 2nd. The hour after Helsinki's
+    # midnight is in its 1st, and tomorrow is asked as it is out.
     assert [(call["date"], call["areas"], call["config_entry"]) for call in asked] == [
+        ("2026-12-01", ["FI"], entry_id),
         ("2026-12-02", ["FI"], entry_id),
         ("2026-12-03", ["FI"], entry_id),
     ]
     attributes = site_price(hass, entry)
-    assert attributes[TODAY][0]["time"] == at(2026, 12, 2, 23).isoformat()
+    assert [slot["time"] for slot in attributes[TODAY]] == [at(2026, 12, 2, h).isoformat() for h in range(24)]
     assert attributes[TODAY][0]["price"] == pytest.approx(energy(0.1) + 2.0 * 1.255)
     # Nord Pool's 2nd ends at 01 in Helsinki, and its 3rd runs on to 01 on the 4th, past tomorrow, which is cut.
     assert attributes[TOMORROW][-1]["time"] == at(2026, 12, 3, 23).isoformat()
+
+
+async def test_after_midnight_nord_pools_day_is_still_the_one_before(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    # 00:30 on the 3rd in Helsinki is 23:30 on the 2nd in Oslo.
+    freezer.move_to(at(2026, 12, 3, 0, 30))
+    asked: list[str] = []
+
+    async def answer(call: ServiceCall) -> dict[str, Any]:
+        asked.append(call.data["date"])
+        return {"FI": nord_pool_day(call.data["date"])}
+
+    await nord_pool(hass, True, answer)
+    await setup(hass, entry)
+    assert asked == ["2026-12-02", "2026-12-03"]
+    attributes = site_price(hass, entry)
+    assert [slot["time"] for slot in attributes[TODAY]] == [at(2026, 12, 3, h).isoformat() for h in range(24)]
+    assert len(attributes[TOMORROW]) == 1
 
 
 async def test_tomorrow_is_asked_from_nord_pool_once_it_is_out(
@@ -277,14 +315,14 @@ async def test_tomorrow_is_asked_from_nord_pool_once_it_is_out(
 
     _, available = await nord_pool(hass, False, answer)
     await setup(hass, entry)
-    assert asked == ["2026-12-02"]
+    assert asked == ["2026-12-01", "2026-12-02"]
     # Nord Pool's day ends at 01 in Helsinki, so its today gives tomorrow's first hour.
     assert len(site_price(hass, entry)[TOMORROW]) == 1
 
     # Tomorrow's prices come out between two of the spot price's changes.
     hass.states.async_set(available, "on")
     await hass.async_block_till_done()
-    assert asked == ["2026-12-02", "2026-12-02", "2026-12-03"]
+    assert asked == ["2026-12-01", "2026-12-02", "2026-12-01", "2026-12-02", "2026-12-03"]
     assert len(site_price(hass, entry)[TOMORROW]) == 24
 
 
@@ -306,7 +344,7 @@ async def test_a_change_during_a_read_is_read_after_it(hass: HomeAssistant, entr
     hass.states.async_set(available, "on")
     release.set()
     await hass.async_block_till_done()
-    assert asked == ["2026-12-02", "2026-12-02", "2026-12-03"]
+    assert asked == ["2026-12-01", "2026-12-02", "2026-12-01", "2026-12-02", "2026-12-03"]
     assert len(site_price(hass, entry)[TOMORROW]) == 24
 
 
@@ -349,4 +387,4 @@ async def test_nothing_is_asked_before_home_assistant_has_started(
     hass.set_state(CoreState.running)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
-    assert asked == ["2026-12-02"]
+    assert asked == ["2026-12-01", "2026-12-02"]

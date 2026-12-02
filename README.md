@@ -196,8 +196,10 @@ prices_today:
 prices_tomorrow: []
 ```
 
-Each entry is a slot's start and its price per unit with tax, in the site's price unit, from the slot under way on.
-`prices_tomorrow` stays empty until the next day's prices are out. This is the same shape as
+Each entry is a slot's start and its price per unit with tax, in the site's price unit. `prices_today` is the whole
+day as far as the spot price's source gives it, the hours already past too. `prices_tomorrow` fills when the next
+day's prices are out. East of Central Europe it has its first hours before that, as Nord Pool's day starts there after
+midnight. This is the same shape as
 [EV Smart Charging](https://github.com/jonasbkarlsson/ev_smart_charging) reads, so it and anything else that reads
 it can use Price now as its price sensor.
 
@@ -216,7 +218,7 @@ The coming spot prices are read from the price sensor of the site's spot price i
 Each slot is priced as it stands at its start, by the time windows in force then, so a window that starts inside a
 slot shows from the next one. The forecast uses the prices set in the site as they are now, and a price changed later
 applies from the moment it is changed. It ends where the spot price's own forecast does, and a site priced by
-constants alone has none. The attributes are left out of the database, as they change every slot.
+constants alone has none. The attributes are left out of the database, as they are long.
 
 ## Statistics
 

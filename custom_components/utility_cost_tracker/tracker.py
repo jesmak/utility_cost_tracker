@@ -257,6 +257,9 @@ class Tracker:
         area = registered.unique_id.split("-", 1)[0]
         today = dt_util.now(NORDPOOL_ZONE).date()
         days = [today]
+        # East of Oslo, Nord Pool's day starts after the local midnight, so today's first hours are in its yesterday.
+        if datetime.combine(today, time(), NORDPOOL_ZONE) > dt_util.start_of_local_day():
+            days.insert(0, date.fromordinal(today.toordinal() - 1))
         available = self._nordpool_available(entity_id)
         if available and self.hass.states.is_state(available, STATE_ON):
             days.append(date.fromordinal(today.toordinal() + 1))
