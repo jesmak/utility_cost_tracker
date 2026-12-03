@@ -8966,6 +8966,74 @@
                 "site": "home",
                 "title": "Electricity price"
             }
+        },
+        {
+            "name": "price-card-thresholds",
+            "width": 500,
+            "card": {
+                "type": "custom:utility-price-card",
+                "site": "home",
+                "title": "Electricity price",
+                "color_by": "thresholds",
+                "thresholds": [
+                    {
+                        "value": 0,
+                        "color": "green"
+                    },
+                    {
+                        "value": 12,
+                        "color": "amber"
+                    },
+                    {
+                        "value": 20,
+                        "color": "red"
+                    }
+                ],
+                "threshold_element": "energy",
+                "scope": "changing",
+                "show_toggle": false
+            }
+        },
+        {
+            "name": "price-card-split",
+            "width": 500,
+            "card": {
+                "type": "custom:utility-price-card",
+                "site": "home",
+                "title": "Electricity price",
+                "color_by": "thresholds",
+                "thresholds": [
+                    {
+                        "value": 0,
+                        "color": "green"
+                    },
+                    {
+                        "value": 12,
+                        "color": "amber"
+                    },
+                    {
+                        "value": 20,
+                        "color": "red"
+                    }
+                ],
+                "threshold_element": "energy",
+                "show_toggle": false,
+                "split_thresholds": true,
+                "grey_others": true
+            }
+        },
+        {
+            "name": "price-card-from-now",
+            "width": 500,
+            "card": {
+                "type": "custom:utility-price-card",
+                "site": "home",
+                "title": "Spot prices",
+                "scope": "changing",
+                "show_toggle": false,
+                "show_chart": false,
+                "prediction_start": "now"
+            }
         }
     ]
 }

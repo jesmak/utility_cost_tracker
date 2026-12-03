@@ -415,6 +415,14 @@ last one seen before the price came out. The integration keeps 7 days of past pr
 
 A switch chooses between the site's whole price and the elements a price sensor moves alone.
 
+The bars can be coloured by thresholds instead of by element, judged by the whole price or by one element's. They can
+also be split by element, with the elements that aren't judged in grey.
+
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-thresholds-light.png#gh-light-mode-only" width="420" alt="The price card with the price of Energy alone, its bars, current price and tiles green, amber or red by thresholds at 12 and 20 cents">
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-thresholds-dark.png#gh-dark-mode-only" width="420" alt="The price card with the price of Energy alone, its bars, current price and tiles green, amber or red by thresholds at 12 and 20 cents">
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-split-light.png#gh-light-mode-only" width="420" alt="The price card with the whole price, its bars split into Energy in the threshold's colour and Transfer in grey">
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-split-dark.png#gh-dark-mode-only" width="420" alt="The price card with the whole price, its bars split into Energy in the threshold's colour and Transfer in grey">
+
 On an electricity production site the card shows what is paid, without the match, as the prediction is of the total
 cost.
 
@@ -433,6 +441,11 @@ spot price and its prediction anyway, add a site of its own for them:
 
 The site's cost sensors show what the consumption would have cost at the spot price. They aren't part of your bill, so
 leave the site out of cards and totals meant for it.
+
+With `show_chart: false` and `prediction_start: now`, one chart has both the known prices and the prediction after them:
+
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-from-now-light.png#gh-light-mode-only" width="420" alt="The price card with the spot price now, the cheapest, average and most expensive price ahead, and one chart from now on, the known prices first and after a line the predicted ones in a paler colour">
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-from-now-dark.png#gh-dark-mode-only" width="420" alt="The price card with the spot price now, the cheapest, average and most expensive price ahead, and one chart from now on, the known prices first and after a line the predicted ones in a paler colour">
 
 ### Price card options
 

@@ -314,6 +314,12 @@ def main() -> None:
             },
         ],
     }
+    price_card = {"type": "custom:utility-price-card", "site": ENTRY, "title": "Electricity price"}
+    judged = {
+        "color_by": "thresholds",
+        "thresholds": [{"value": 0, "color": "green"}, {"value": 12, "color": "amber"}, {"value": 20, "color": "red"}],
+        "threshold_element": "energy",
+    }
     plan = {
         "clock": CLOCK.isoformat(),
         "resources": [f"custom_components/{DOMAIN}/www/utility-cost-card.js"],
@@ -337,10 +343,18 @@ def main() -> None:
         },
         "shots": [
             {"name": "dashboard", "width": 1000, "view": view},
+            {"name": "price-card", "width": 500, "card": price_card},
+            {"name": "price-card-thresholds", "width": 500, "card": price_card | judged | {"scope": "changing", "show_toggle": False}},
             {
-                "name": "price-card",
+                "name": "price-card-split",
                 "width": 500,
-                "card": {"type": "custom:utility-price-card", "site": ENTRY, "title": "Electricity price"},
+                "card": price_card | judged | {"show_toggle": False, "split_thresholds": True, "grey_others": True},
+            },
+            {
+                "name": "price-card-from-now",
+                "width": 500,
+                "card": price_card
+                | {"title": "Spot prices", "scope": "changing", "show_toggle": False, "show_chart": False, "prediction_start": "now"},
             },
         ],
     }
