@@ -163,6 +163,27 @@ def predicted_prices(
     return _priced(ledger, slots, entered, scale, zone)
 
 
+def item_prices(
+    ledger: Ledger, spot: Mapping[str, list[Slot]], after: datetime, zone: tzinfo | None
+) -> dict[str, list[tuple[Slot, float]]]:
+    """Each sensor-priced item's coming slots, each with what a unit of the site's own meter costs in it, in the currency:
+    the slot's price is before tax, and the tax comes with it. An item with a meter of its own has none, as its consumption isn't
+    in the history."""
+    site = ledger.site
+    result: dict[str, list[tuple[Slot, float]]] = {}
+    for item in _sensor_items(ledger):
+        slots = [slot for slot in spot.get(item.price_entity or "", []) if slot.end > after]
+        if item.consumption_entity or not slots:
+            continue
+        result[item.item_id] = priced = []
+        for slot in slots:
+            start = slot.start.astimezone(zone)
+            entered = item.entered_price(slot.price) if site.applies(item, start) else 0.0
+            amount = site.before_tax(item, entered or 0.0) * site.consumption_factor(item)
+            priced.append((Slot(start, slot.end.astimezone(zone), amount), amount * site.tax_rate(item)))
+    return result
+
+
 def forecast(slots: list[PricedSlot], keys: list[str], today: date) -> dict[str, dict[str, list[dict[str, Any]]]]:
     """Each element's price and the total, all of today's and tomorrow's, in the attributes' shape."""
     result: dict[str, dict[str, list[dict[str, Any]]]] = {key: {TODAY: [], TOMORROW: []} for key in keys}

@@ -88,7 +88,7 @@ const load = (
     offset: number,
     wants: { chart: boolean; previous: boolean; line?: boolean } = { chart: true, previous: true },
     from = site(),
-) => loadView(hass, new StatisticsCache(), from, period, offset, NOW, wants);
+) => loadView(hass, new StatisticsCache(), from, "entry", period, offset, NOW, wants);
 
 describe("the period shown", () => {
     it("now is what the integration has counted, and its chart ends in the hour that hasn't been written", async () => {
@@ -146,9 +146,9 @@ describe("what the recorder is asked", () => {
         const { hass, asked } = recorder(RATES);
         const cache = new StatisticsCache();
         const wants = { chart: true, previous: false };
-        await loadView(hass, cache, site(), "week", 0, NOW, wants);
+        await loadView(hass, cache, site(), "entry", "week", 0, NOW, wants);
         const first = asked.length;
-        await loadView(hass, cache, site(), "week", 0, NOW + 60_000, wants);
+        await loadView(hass, cache, site(), "entry", "week", 0, NOW + 60_000, wants);
         expect(first).toBe(2);
         expect(asked).toHaveLength(first);
     });
@@ -293,6 +293,91 @@ describe("the rest of the period under way", () => {
         expect(view.rest!.consumption).toBeCloseTo(2 * TODAY_LEFT);
     });
 
+    it("of a day and a week goes by the known prices, and by the last 14 days after them", async () => {
+        const { hass } = recorder(RATES);
+        // 0.20 a unit until 18 and a negative price from there to 20, and then none.
+        const prices = {
+            spot: [
+                ["2026-11-25T13:30:00Z", "2026-11-25T16:00:00Z", 0.2, 0.05],
+                ["2026-11-25T16:00:00Z", "2026-11-25T18:00:00Z", -0.1, -0.02],
+            ],
+        };
+        const priced = {
+            ...hass,
+            callWS: async <T>(m: Record<string, unknown>) =>
+                (m.type === "utility_cost_tracker/item_prices" ? prices : await hass.callWS!(m)) as T,
+        };
+        const known = 2 * 0.2 * (2 + 20 / 60) + 2 * -0.1 * 2;
+        const tax = 2 * 0.05 * (2 + 20 / 60) + 2 * -0.02 * 2;
+        const day = await load(priced, "day", 0);
+        expect(day.rated).toBe(true);
+        expect(day.rest!.items.spot.amount).toBeCloseTo(known + 0.1 * 4);
+        expect(day.rest!.items.spot.tax).toBeCloseTo(tax + 0.0255 * 4);
+        expect(day.rest!.consumption).toBeCloseTo(2 * TODAY_LEFT);
+        const week = await load(priced, "week", 0);
+        expect(week.rest!.items.spot.amount).toBeCloseTo(known + 0.1 * (4 + 4 * 24));
+        // A month has no use for them, and a day does without them until there are 14 days to count by.
+        expect((await load(priced, "month", 0)).rest!.items.spot.amount).toBeCloseTo(0.1 * (5 * 24 + TODAY_LEFT));
+        const short = at("2026-11-11T09:00:00Z");
+        const yesterday = await load(priced, "day", 0, previous, site(short));
+        expect(yesterday.rated).toBeUndefined();
+        expect(yesterday.rest!.items.spot.amount).toBeCloseTo(0.1 * TODAY_LEFT);
+    });
+
+    it("by the known prices goes by each hour's own consumption", async () => {
+        const { hass } = recorder(RATES);
+        // 24 kWh in the hour from 20, and nothing in the others.
+        const prices = { spot: [["2026-11-25T18:00:00Z", "2026-11-25T18:30:00Z", 1, 0]] };
+        const priced = {
+            ...hass,
+            callWS: async <T>(m: Record<string, unknown>) => {
+                if (m.type === "utility_cost_tracker/item_prices") return prices as T;
+                const answer = (await hass.callWS!(m)) as Record<string, { start: number; change: number }[]>;
+                if (m.period === "hour") {
+                    for (const row of answer["utility_cost_tracker:home_consumption"] ?? [])
+                        row.change = new Date(row.start).getUTCHours() === 18 ? 24 : 0;
+                }
+                return answer as T;
+            },
+        };
+        const day = await load(priced, "day", 0);
+        // Half of the hour is priced, and the rest of the day's spot cost is as before.
+        expect(day.rest!.items.spot.amount).toBeCloseTo(12 + 0.1 * (TODAY_LEFT - 0.5));
+        expect(day.rest!.consumption).toBeCloseTo(24);
+    });
+
+    it("by the known prices keeps the fees and each item's own cost by the hour", async () => {
+        const { hass } = recorder({ ...RATES, "utility_cost_tracker:home_daily_cost": 0.5 / 24 });
+        const prices = { spot: [["2026-11-25T18:00:00Z", "2026-11-25T19:00:00Z", 1, 0]] };
+        const priced = {
+            ...hass,
+            callWS: async <T>(m: Record<string, unknown>) => {
+                if (m.type === "utility_cost_tracker/item_prices") return prices as T;
+                const answer = (await hass.callWS!(m)) as Record<string, { start: number; change: number }[]>;
+                if (m.period === "hour") {
+                    // The spot cost came in the hour from 22 only, and nothing is used in the hour whose price is known.
+                    for (const row of answer["utility_cost_tracker:home_spot_cost"] ?? [])
+                        row.change = new Date(row.start).getUTCHours() === 20 ? 3 : 0;
+                    for (const row of answer["utility_cost_tracker:home_consumption"] ?? []) row.change = 0;
+                }
+                return answer as T;
+            },
+        };
+        const base = site();
+        const daily = {
+            ...base.items[0],
+            id: "daily",
+            kind: "fixed_fee" as const,
+            fee_period: "day" as const,
+            cost_statistic: "utility_cost_tracker:home_daily_cost",
+            tax_statistic: "utility_cost_tracker:home_daily_tax",
+        };
+        const week = await load(priced, "week", 0, previous, { ...base, items: [...base.items, daily] });
+        // Wednesday's hour, and those of the four days after it.
+        expect(week.rest!.items.spot.amount).toBeCloseTo(3 * 5);
+        expect(week.rest!.items.daily.amount).toBeCloseTo(0.5 * 4);
+    });
+
     it("of a year is last year from the same date on, though the history has no more of that year", async () => {
         const since = at("2025-11-20T22:00:00Z");
         const view = await load(recorder(RATES, since).hass, "year", 0, previous, site(since));
@@ -308,7 +393,7 @@ describe("the rest of the period under way", () => {
         const home = { ...site(), items: [...site().items, { ...daily, ...fee }] };
         const rates = { ...RATES, [fee.cost_statistic]: 0.01 };
         const rest = async (now: number, period: "week" | "month") =>
-            (await loadView(recorder(rates, SINCE, ZONE, now).hass, new StatisticsCache(), home, period, 0, now, previous)).rest!;
+            (await loadView(recorder(rates, SINCE, ZONE, now).hass, new StatisticsCache(), home, "entry", period, 0, now, previous)).rest!;
         // Thursday 25 March 2027 at noon. The clocks go forward on Sunday the 28th, a day of 23 hours.
         const before = at("2027-03-25T10:00:00Z");
         const month = await rest(before, "month");
@@ -329,21 +414,21 @@ describe("the rest of the period under way", () => {
 it("the statistics are asked when an hour ends and once more soon after, and again after a failure", async () => {
     const { hass, asked } = recorder(RATES);
     const cache = new StatisticsCache();
-    await loadView(hass, cache, site(), "day", -1, NOW, { chart: true, previous: false });
-    await loadView(hass, cache, site(), "day", -1, NOW + 60_000, { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, NOW, { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, NOW + 60_000, { chart: true, previous: false });
     expect(asked).toHaveLength(1);
     // Again when the hour ends, and once more after its rows have had time to be written.
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:00:30Z"), { chart: true, previous: false });
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:01:10Z"), { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:00:30Z"), { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:01:10Z"), { chart: true, previous: false });
     expect(asked).toHaveLength(2);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:02:00Z"), { chart: true, previous: false });
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:30:00Z"), { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:02:00Z"), { chart: true, previous: false });
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:30:00Z"), { chart: true, previous: false });
     expect(asked).toHaveLength(3);
 
     const failing: HomeAssistant = { config: { time_zone: ZONE }, callWS: () => Promise.reject(new Error("no recorder")) };
     const failed = new StatisticsCache();
-    await expect(loadView(failing, failed, site(), "day", -1, NOW, { chart: true, previous: false })).rejects.toThrow();
-    await loadView(hass, failed, site(), "day", -1, NOW, { chart: true, previous: false });
+    await expect(loadView(failing, failed, site(), "entry", "day", -1, NOW, { chart: true, previous: false })).rejects.toThrow();
+    await loadView(hass, failed, site(), "entry", "day", -1, NOW, { chart: true, previous: false });
     expect(asked).toHaveLength(4);
 });
 
@@ -352,13 +437,13 @@ it("where the zone is half an hour off, the statistics are asked when its own ho
     const { hass, asked } = recorder(RATES, SINCE, "Asia/Kolkata");
     const cache = new StatisticsCache();
     const wants = { chart: true, previous: false };
-    await loadView(hass, cache, site(), "day", -1, NOW, wants);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:00:30Z"), wants);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:02:00Z"), wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, NOW, wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:00:30Z"), wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:02:00Z"), wants);
     expect(asked).toHaveLength(1);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:30:30Z"), wants);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:31:10Z"), wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:30:30Z"), wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:31:10Z"), wants);
     expect(asked).toHaveLength(2);
-    await loadView(hass, cache, site(), "day", -1, at("2026-11-25T14:32:00Z"), wants);
+    await loadView(hass, cache, site(), "entry", "day", -1, at("2026-11-25T14:32:00Z"), wants);
     expect(asked).toHaveLength(3);
 });

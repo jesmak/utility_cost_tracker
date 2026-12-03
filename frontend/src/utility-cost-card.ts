@@ -261,7 +261,7 @@ export class UtilityCostCard extends LitElement {
                 previous: shows(this.config, "show_estimate"),
                 line: shows(this.config, "show_usage"),
             };
-            const view = period ? await loadView(hass, this.statistics, site, period, this.offset, Date.now(), wants) : undefined;
+            const view = period ? await loadView(hass, this.statistics, site, entry, period, this.offset, Date.now(), wants) : undefined;
             if (read !== this.reads) {
                 return;
             }
@@ -529,8 +529,7 @@ export class UtilityCostCard extends LitElement {
                       )}
                   </div>`;
         }
-        const rated = view.period === "week" || view.period === "month";
-        const rest = rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
+        const rest = view.rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
         const same = view.previousSame && shown(site, view.previousSame, view.period, this.options()).total;
         return html`<div class="part estimate">
             ${row(this.text("card.estimate"), this.money(site, guess.total), true)}

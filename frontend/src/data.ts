@@ -6,7 +6,7 @@ import { RATE_DAYS, STATISTICS_DELAY_MS } from "./const";
 import { add, atRate, emptyLedger } from "./cost";
 import type { Ledger } from "./cost";
 import type { HomeAssistant } from "./hass";
-import { PARTS, periodStart, shift } from "./periods";
+import { PARTS, hourOf, periodStart, shift } from "./periods";
 import type { Period } from "./periods";
 import type { Site } from "./types";
 
@@ -59,10 +59,13 @@ export interface View {
     /** The previous period up to the point this one is at now. */
     previousSame?: Ledger;
     /**
-     * What the rest of the period under way is estimated to hold. A day and a year have it as the previous one went from
-     * the same point on, a week and a month at the rate of the last days. None for an hour, or without that history.
+     * What the rest of the period under way is estimated to hold. A month has it at the rate of the last days, and so have
+     * a day and a week, by the hours and the prices known ahead. A day without those and a year have it as the previous
+     * one went from the same point on. None for an hour, or without that history.
      */
     rest?: Ledger;
+    /** Whether the rest is counted from the last days, and not from the previous period. */
+    rated?: boolean;
     /** How much of the period has passed, 0 to 1. */
     elapsed: number;
     /** Whether the history reaches the period before. */
@@ -204,11 +207,78 @@ export function statisticIds(site: Site): string[] {
     return [...items.flatMap((item) => [item.cost_statistic, item.tax_statistic]), site.consumption_statistic];
 }
 
+/** Each item's known prices from now on: a slot's start and end, the currency per unit before tax, and the tax on it. */
+type ItemPrices = Record<string, [string, string, number, number][]>;
+
+/**
+ * The rest of a period by the hours: each hour as that hour of the day went in the last days, and an item whose prices
+ * are known ahead by its price and the consumption. Fixed fees are
+ * left to the caller.
+ */
+function byHours(site: Site, rows: Statistics, prices: ItemPrices, now: number, to: number, zone: string | undefined): Ledger {
+    const usual = (id: string) => {
+        const hours = new Array<number>(24).fill(0);
+        for (const row of rows[id] ?? []) {
+            hours[hourOf(row.start, zone)] += (row.change ?? 0) / RATE_DAYS;
+        }
+        return hours;
+    };
+    const stretches: { start: number; end: number; hour: number; share: number }[] = [];
+    for (let start = now; start < to;) {
+        const end = Math.min(periodStart("hour", start, zone) + HOUR_MS, to);
+        stretches.push({ start, end, hour: hourOf(start, zone), share: (end - start) / HOUR_MS });
+        start = end;
+    }
+    const sum = (id: string) => {
+        const hours = usual(id);
+        return (known: (start: number, end: number) => number) =>
+            stretches.reduce((total, { start, end, hour, share }) => total + hours[hour] * (share - known(start, end)), 0);
+    };
+    const consumed = usual(site.consumption_statistic);
+    const rest = emptyLedger();
+    rest.consumption = sum(site.consumption_statistic)(() => 0);
+    for (const item of [...site.items, ...(site.removed ?? [])]) {
+        if ("kind" in item && item.kind === "fixed_fee") {
+            continue;
+        }
+        const slots = (prices[item.id] ?? []).map(([start, end, amount, tax]) => ({
+            start: Date.parse(start),
+            end: Date.parse(end),
+            amount,
+            tax,
+        }));
+        const overlap = (slot: { start: number; end: number }, start: number, end: number) =>
+            Math.max(Math.min(slot.end, end) - Math.max(slot.start, start), 0) / HOUR_MS;
+        const known = (start: number, end: number) => slots.reduce((total, slot) => total + overlap(slot, start, end), 0);
+        const priced = (of: "amount" | "tax") =>
+            stretches.reduce(
+                (total, { start, end, hour }) =>
+                    total + consumed[hour] * slots.reduce((cost, slot) => cost + slot[of] * overlap(slot, start, end), 0),
+                0,
+            );
+        rest.items[item.id] = {
+            amount: sum(item.cost_statistic)(known) + priced("amount"),
+            tax: sum(item.tax_statistic)(known) + priced("tax"),
+        };
+    }
+    return rest;
+}
+
+/** None without a price sensor with a forecast, or when they can't be read, as the estimate then does without them. */
+async function itemPrices(hass: HomeAssistant, entryId: string): Promise<ItemPrices> {
+    try {
+        return await hass.callWS!<ItemPrices>({ type: "utility_cost_tracker/item_prices", entry_id: entryId });
+    } catch {
+        return {};
+    }
+}
+
 /** The period `offset` periods from the one now is in, with what the options need of its history. */
 export async function loadView(
     hass: HomeAssistant,
     cache: StatisticsCache,
     site: Site,
+    entryId: string,
     period: Period,
     offset: number,
     now: number,
@@ -289,14 +359,22 @@ export async function loadView(
             view.previousSame = add(ledgerOf(site, previous, previousFrom, day), ledgerOf(site, hours, day, from, cut));
         }
     }
-    if (splits && (period === "week" || period === "month")) {
-        // Whole days, so each hour of the day weighs the same in the rate.
-        const today = periodStart("day", now, zone);
-        const start = shift("day", today, -RATE_DAYS, zone);
+    // Whole days, so each hour of the day weighs the same in the rate.
+    const today = periodStart("day", now, zone);
+    const start = shift("day", today, -RATE_DAYS, zone);
+    const prices = splits && (period === "day" || period === "week") && start >= since ? await itemPrices(hass, entryId) : {};
+    const ahead = Object.keys(prices).length > 0;
+    if (splits && (period === "week" || period === "month" || ahead)) {
         if (start >= since) {
             const days = ledgerOf(site, await read(start, today, "day"), start, today);
             const toStart = Math.round((to - shift("day", today, 1, zone)) / DAY_MS);
             view.rest = atRate(site, days, (to - now) / (today - start), toStart / RATE_DAYS);
+            view.rated = true;
+            if (ahead) {
+                const hours = byHours(site, await read(start, today, "hour"), prices, now, to, zone);
+                // The fees stay as the days have them.
+                view.rest = { items: { ...view.rest.items, ...hours.items }, consumption: hours.consumption };
+            }
         }
     } else if (splits && cut >= since) {
         // A day and a year borrow the previous one from the same point on: the rest of that day by its hours, then days.

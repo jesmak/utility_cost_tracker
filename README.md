@@ -330,6 +330,11 @@ and an estimate of the rest, which each period counts in the way that suits it.
   day's is today so far and yesterday from the same time of day on.
 - **A week and a month** take the rest at the rate of the last 14 whole days, whichever period those days were in. A
   daily fixed fee is counted once for each day still to start, and a monthly one not at all, as the month already has it.
+- **A day and a week with prices known ahead,** from a price sensor with [a forecast](#the-price-forecast), take the rest
+  by the hours. An item on that sensor is priced by its known prices and the site's usual consumption at that hour, over
+  the last 14 whole days. The other items, and the hours with no price yet, go as the same hour of the day did in those
+  days. An item with a separate meter isn't priced ahead, as its consumption isn't in the statistics. Without known
+  prices, a day and a week go as above. Without 14 whole days, a day goes by yesterday and a week has no estimate.
 - **An hour** has no estimate.
 
 The estimate needs that much history in the statistics. A week's and a month's come once the site has 14 whole days of

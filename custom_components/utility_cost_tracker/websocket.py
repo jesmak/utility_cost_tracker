@@ -20,6 +20,7 @@ from .tariff import KIND_FIXED_FEE
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_site)
     websocket_api.async_register_command(hass, ws_prices)
+    websocket_api.async_register_command(hass, ws_item_prices)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/site", vol.Required("entry_id"): str})
@@ -118,5 +119,22 @@ def ws_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
             "ahead": rows(tracker.predicted()),
             # The total predicted for each slot, as last seen before its price came out.
             "predicted": tracker.prices.predictions(),
+        },
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/item_prices", vol.Required("entry_id"): str})
+@callback
+def ws_item_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The sensor-priced items' known prices from now on, per unit of the site's meter: before tax, and the tax."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            item_id: [[slot.start.isoformat(), slot.end.isoformat(), slot.price, tax] for slot, tax in slots]
+            for item_id, slots in entry.runtime_data.item_prices().items()
         },
     )

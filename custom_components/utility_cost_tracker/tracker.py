@@ -50,7 +50,7 @@ from .const import (
     SUBENTRY_ELEMENT,
     SUBENTRY_ITEM,
 )
-from .forecast import PricedSlot, Slot, forecast, known_prices, predicted_prices, slots_of, slots_of_entries
+from .forecast import PricedSlot, Slot, forecast, item_prices, known_prices, predicted_prices, slots_of, slots_of_entries
 from .history import async_write
 from .prices import PriceHistory
 from .tariff import PERIODS, TIME_ALWAYS, Element, Item, Ledger, Site, Window
@@ -216,6 +216,11 @@ class Tracker:
 
     def _known(self) -> list[PricedSlot]:
         return known_prices(self.ledger, self.spot, self._scale(), dt_util.now().tzinfo)
+
+    def item_prices(self) -> dict[str, list[tuple[Slot, float]]]:
+        """What the sensor-priced items cost per unit in each coming slot."""
+        now = dt_util.now()
+        return item_prices(self.ledger, self.spot, now, now.tzinfo)
 
     def predicted(self) -> list[PricedSlot]:
         """What is predicted from where the known prices end. Nothing while the known prices haven't been read, as the

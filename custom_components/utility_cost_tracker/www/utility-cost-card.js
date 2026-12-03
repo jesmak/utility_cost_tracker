@@ -949,14 +949,65 @@ function statisticIds(site) {
   const items = [...site.items, ...site.removed ?? []];
   return [...items.flatMap((item) => [item.cost_statistic, item.tax_statistic]), site.consumption_statistic];
 }
-async function loadView(hass, cache, site, period, offset, now, wants) {
+function byHours(site, rows, prices, now, to, zone) {
+  const usual = (id) => {
+    const hours = new Array(24).fill(0);
+    for (const row of rows[id] ?? []) {
+      hours[hourOf(row.start, zone)] += (row.change ?? 0) / RATE_DAYS;
+    }
+    return hours;
+  };
+  const stretches = [];
+  for (let start = now; start < to; ) {
+    const end = Math.min(periodStart("hour", start, zone) + HOUR_MS2, to);
+    stretches.push({ start, end, hour: hourOf(start, zone), share: (end - start) / HOUR_MS2 });
+    start = end;
+  }
+  const sum = (id) => {
+    const hours = usual(id);
+    return (known) => stretches.reduce((total, { start, end, hour, share }) => total + hours[hour] * (share - known(start, end)), 0);
+  };
+  const consumed = usual(site.consumption_statistic);
+  const rest = emptyLedger();
+  rest.consumption = sum(site.consumption_statistic)(() => 0);
+  for (const item of [...site.items, ...site.removed ?? []]) {
+    if ("kind" in item && item.kind === "fixed_fee") {
+      continue;
+    }
+    const slots = (prices[item.id] ?? []).map(([start, end, amount, tax]) => ({
+      start: Date.parse(start),
+      end: Date.parse(end),
+      amount,
+      tax
+    }));
+    const overlap = (slot, start, end) => Math.max(Math.min(slot.end, end) - Math.max(slot.start, start), 0) / HOUR_MS2;
+    const known = (start, end) => slots.reduce((total, slot) => total + overlap(slot, start, end), 0);
+    const priced = (of) => stretches.reduce(
+      (total, { start, end, hour }) => total + consumed[hour] * slots.reduce((cost, slot) => cost + slot[of] * overlap(slot, start, end), 0),
+      0
+    );
+    rest.items[item.id] = {
+      amount: sum(item.cost_statistic)(known) + priced("amount"),
+      tax: sum(item.tax_statistic)(known) + priced("tax")
+    };
+  }
+  return rest;
+}
+async function itemPrices(hass, entryId) {
+  try {
+    return await hass.callWS({ type: "utility_cost_tracker/item_prices", entry_id: entryId });
+  } catch {
+    return {};
+  }
+}
+async function loadView(hass, cache, site, entryId, period, offset, now, wants) {
   const zone = hass.config?.time_zone;
   const from = shift(period, periodStart(period, now, zone), offset, zone);
   const to = shift(period, from, 1, zone);
   const current = offset === 0;
   const since = site.since ? Date.parse(site.since) : now;
   const ids = statisticIds(site);
-  const read2 = (start, end, bucket, types = ["change"]) => cache.read(hass, now, ids, start, end, bucket, types);
+  const read2 = (start2, end, bucket, types = ["change"]) => cache.read(hass, now, ids, start2, end, bucket, types);
   const view = {
     period,
     from,
@@ -978,15 +1029,15 @@ async function loadView(hass, cache, site, period, offset, now, wants) {
   }
   if (wants.chart && part) {
     view.columns = [];
-    const next = (start) => Math.min(shift(part, periodStart(part, start, zone), 1, zone), to);
-    for (let start = from; start < to; start = next(start)) {
-      const end = next(start);
+    const next = (start2) => Math.min(shift(part, periodStart(part, start2, zone), 1, zone), to);
+    for (let start2 = from; start2 < to; start2 = next(start2)) {
+      const end = next(start2);
       const column = {
-        start,
+        start: start2,
         end,
-        ledger: ledgerOf(site, rows, start, end),
-        future: start > now,
-        current: start <= now && now < end
+        ledger: ledgerOf(site, rows, start2, end),
+        future: start2 > now,
+        current: start2 <= now && now < end
       };
       if (column.current) {
         add(column.ledger, unwritten);
@@ -1015,13 +1066,20 @@ async function loadView(hass, cache, site, period, offset, now, wants) {
       view.previousSame = add(ledgerOf(site, previous, previousFrom, day), ledgerOf(site, hours, day, from, cut));
     }
   }
-  if (splits && (period === "week" || period === "month")) {
-    const today = periodStart("day", now, zone);
-    const start = shift("day", today, -RATE_DAYS, zone);
+  const today = periodStart("day", now, zone);
+  const start = shift("day", today, -RATE_DAYS, zone);
+  const prices = splits && (period === "day" || period === "week") && start >= since ? await itemPrices(hass, entryId) : {};
+  const ahead = Object.keys(prices).length > 0;
+  if (splits && (period === "week" || period === "month" || ahead)) {
     if (start >= since) {
       const days = ledgerOf(site, await read2(start, today, "day"), start, today);
       const toStart = Math.round((to - shift("day", today, 1, zone)) / DAY_MS);
       view.rest = atRate(site, days, (to - now) / (today - start), toStart / RATE_DAYS);
+      view.rated = true;
+      if (ahead) {
+        const hours = byHours(site, await read2(start, today, "hour"), prices, now, to, zone);
+        view.rest = { items: { ...view.rest.items, ...hours.items }, consumption: hours.consumption };
+      }
     }
   } else if (splits && cut >= since) {
     const day = periodStart("day", cut, zone);
@@ -3419,7 +3477,7 @@ var UtilityCostCard = class extends i4 {
         previous: shows(this.config, "show_estimate"),
         line: shows(this.config, "show_usage")
       };
-      const view = period ? await loadView(hass, this.statistics, site, period, this.offset, Date.now(), wants) : void 0;
+      const view = period ? await loadView(hass, this.statistics, site, entry, period, this.offset, Date.now(), wants) : void 0;
       if (read2 !== this.reads) {
         return;
       }
@@ -3634,8 +3692,7 @@ var UtilityCostCard = class extends i4 {
       )}
                   </div>`;
     }
-    const rated = view.period === "week" || view.period === "month";
-    const rest = rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
+    const rest = view.rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
     const same = view.previousSame && shown(site, view.previousSame, view.period, this.options()).total;
     return b2`<div class="part estimate">
             ${row(this.text("card.estimate"), this.money(site, guess.total), true)}

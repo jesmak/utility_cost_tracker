@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -13,9 +13,9 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.utility_cost_tracker.const import DOMAIN
-from custom_components.utility_cost_tracker.forecast import PricedSlot, Slot, predicted_prices
+from custom_components.utility_cost_tracker.forecast import PricedSlot, Slot, item_prices, predicted_prices
 from custom_components.utility_cost_tracker.prices import PriceHistory
-from custom_components.utility_cost_tracker.tariff import Ledger
+from custom_components.utility_cost_tracker.tariff import TIME_WINDOW, Ledger, Window
 
 from .conftest import SPOT, item
 from .test_forecast import SITE, TZ, at, energy, quarters, setup
@@ -102,6 +102,34 @@ def listed(slots: list[Slot]) -> list[dict[str, Any]]:
     return [{"time": slot.start.isoformat(), "price": slot.price} for slot in slots]
 
 
+def test_the_sensor_items_prices_are_before_tax_per_unit_of_the_sites_meter() -> None:
+    spot = replace(SITE.items[0], includes_tax=True, addend=0.5, factor=0.5)
+    ledger = Ledger(replace(SITE, items=(spot, *SITE.items[1:])))
+    slots = quarters(at(2026, 12, 3, 12), [0.1, -0.05])
+    prices = item_prices(ledger, {SPOT: slots}, at(2026, 12, 3, 12, 15), TZ)
+    # The slot that has ended is left out, and so are the items without a sensor.
+    assert list(prices) == ["spot"]
+    [(slot, tax)] = prices["spot"]
+    before = (-0.05 * 100 + 0.5) / 1.255 * SITE.scale * 0.5
+    assert slot.start == at(2026, 12, 3, 12, 15)
+    assert slot.price == pytest.approx(before)
+    assert tax == pytest.approx(before * 0.255)
+
+
+def test_an_item_costs_nothing_outside_its_window_and_the_sites_factor_is_in_its_price() -> None:
+    spot = replace(SITE.items[0], timing=TIME_WINDOW, window=Window(time(7), time(22)))
+    ledger = Ledger(replace(SITE, items=(spot,), factor=2.0))
+    prices = item_prices(ledger, {SPOT: hours(at(2026, 12, 3, 21), [0.1, 0.1])}, at(2026, 12, 3, 21), TZ)
+    amounts = [slot.price for slot, _ in prices["spot"]]
+    assert amounts == pytest.approx([0.1 * 100 * SITE.scale * 2, 0])
+
+
+def test_an_item_with_a_meter_of_its_own_has_no_prices_to_estimate_by() -> None:
+    metered = replace(SITE.items[0], consumption_entity="sensor.charger")
+    ledger = Ledger(replace(SITE, items=(metered,)))
+    assert item_prices(ledger, {SPOT: quarters(at(2026, 12, 3, 12), [0.1])}, at(2026, 12, 3, 12), TZ) == {}
+
+
 def ask(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
     """The command's answer, asked past the login, whose token a frozen clock makes invalid."""
     handler, _ = hass.data["websocket_api"][f"{DOMAIN}/prices"]
@@ -124,6 +152,13 @@ async def test_the_command_gives_known_prices_and_what_is_ahead_of_them(
 
     result = ask(hass, predicted_entry)
     assert len(result["known"]) == 4
+    handler, _ = hass.data["websocket_api"][f"{DOMAIN}/item_prices"]
+    connection = MagicMock()
+    handler(hass, connection, {"id": 2, "entry_id": predicted_entry.entry_id})
+    [rows] = connection.send_result.call_args.args[1].values()
+    # Per unit before tax in the currency, and the tax on it.
+    assert [row[0] for row in rows] == [at(2026, 12, 2, 12, 15 * n).isoformat() for n in range(4)]
+    assert rows[0][3] == pytest.approx(rows[0][2] * 0.255)
     assert result["known"][0][2]["energy"] == pytest.approx(energy(0.1))
     assert [row[0] for row in result["ahead"]] == [at(2026, 12, 2, h).isoformat() for h in (13, 14)]
     assert result["ahead"][0][2]["energy"] == pytest.approx(12.0 + 0.5 * 1.255)
