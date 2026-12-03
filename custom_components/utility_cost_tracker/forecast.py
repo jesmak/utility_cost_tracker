@@ -7,6 +7,7 @@ shape, `prices_today` and `prices_tomorrow`, so whatever reads one of them reads
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, tzinfo
@@ -100,7 +101,10 @@ def slots_of(attributes: Mapping[str, Any]) -> list[Slot] | None:
 
 
 def _price_at(slots: list[Slot], moment: datetime) -> float | None:
-    return next((slot.price for slot in slots if slot.start <= moment < slot.end), None)
+    """The price of the slot a moment is in. The slots are in order, and each is asked about often, so it isn't searched
+    for from the start."""
+    index = bisect_right(slots, moment, key=lambda slot: slot.start) - 1
+    return slots[index].price if index >= 0 and moment < slots[index].end else None
 
 
 def _priced(
@@ -141,8 +145,8 @@ def known_prices(ledger: Ledger, spot: Mapping[str, list[Slot]], scale: float, z
 def predicted_prices(
     ledger: Ledger, predictions: Mapping[str, list[Slot]], after: datetime, now: datetime, scale: float, zone: tzinfo | None
 ) -> list[PricedSlot]:
-    """The slots predicted from a moment on that haven't ended, priced. An item's prediction is turned into what its price would be as
-    entered, so the addition and the tax are the item's own."""
+    """The slots predicted from a moment on that haven't ended, priced. An item's prediction is turned into what its price
+    would be as entered, so the addition and the tax are the item's own."""
     items = [item for item in _sensor_items(ledger) if predictions.get(item.prediction_entity or "")]
     if not items:
         return []

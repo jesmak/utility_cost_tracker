@@ -17,7 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.utility_cost_tracker.const import DOMAIN
-from custom_components.utility_cost_tracker.forecast import TODAY, TOMORROW, Slot, forecast, known_prices, slots_of
+from custom_components.utility_cost_tracker.forecast import TODAY, TOMORROW, Slot, _price_at, forecast, known_prices, slots_of
 from custom_components.utility_cost_tracker.tariff import (
     KIND_CONSTANT,
     KIND_SENSOR,
@@ -127,6 +127,13 @@ def test_the_coming_slots_priced_with_the_sites_items() -> None:
     assert [slot["price"] for slot in result["transfer"][TODAY]] == pytest.approx([4.0 * 1.255] * 2 + [2.0 * 1.255] * 4)
     assert result["total"][TODAY][2]["price"] == pytest.approx(energy(0.30) + 2.0 * 1.255)
     assert result["total"][TOMORROW] == []
+
+
+def test_a_moments_price_at_the_ends_of_slots_and_in_a_gap() -> None:
+    slots = [*quarters(at(2026, 11, 27, 10), [1.0, 2.0]), *quarters(at(2026, 11, 27, 11), [3.0])]
+    prices = {(10, 0): 1.0, (10, 14): 1.0, (10, 15): 2.0, (10, 30): None, (10, 59): None, (11, 0): 3.0, (11, 15): None, (9, 59): None}
+    assert {clock: _price_at(slots, at(2026, 11, 27, *clock)) for clock in prices} == prices
+    assert _price_at([], at(2026, 11, 27, 10)) is None
 
 
 def test_a_source_in_another_zone_is_priced_by_local_time() -> None:
