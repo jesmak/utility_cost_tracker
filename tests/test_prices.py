@@ -39,7 +39,7 @@ def predicted(prediction_taxed: bool, item_taxed: bool, addend: float = 0.0) -> 
     )
     ledger = Ledger(replace(SITE, items=(spot,), elements=SITE.elements[:1]))
     start = at(2026, 12, 3, 12)
-    return predicted_prices(ledger, {PREDICTION: hours(start, [10.0])}, start, 100, TZ)[0].prices["total"]
+    return predicted_prices(ledger, {PREDICTION: hours(start, [10.0])}, start, start, 100, TZ)[0].prices["total"]
 
 
 def test_a_prediction_with_tax_is_taxed_once_whatever_the_items_own_price_includes() -> None:
@@ -200,3 +200,24 @@ async def test_prices_survive_a_reload(hass: HomeAssistant, predicted_entry: Moc
     after = ask(hass, predicted_entry)
     assert after["known"] == before["known"]
     assert after["predicted"] == before["predicted"]
+
+
+async def test_a_prediction_is_shown_but_not_kept_after_a_restart_without_prices(
+    hass: HomeAssistant, predicted_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(at(2026, 12, 2, 12, 5))
+    hass.states.async_set(SPOT, "0.1", {"prices_today": listed(quarters(at(2026, 12, 2, 12), [0.1] * 4))})
+    hass.states.async_set(PREDICTION, "12", {"forecast": listed(hours(at(2026, 12, 2, 13), [12.0, 13.0]))})
+    await setup(hass, predicted_entry)
+    kept = ask(hass, predicted_entry)["predicted"]
+    hass.states.async_set(SPOT, "0.1")
+    hass.states.async_set(PREDICTION, "12", {"forecast": listed(hours(at(2026, 12, 2, 13), [22.0, 23.0]))})
+    assert await hass.config_entries.async_reload(predicted_entry.entry_id)
+    await hass.async_block_till_done()
+    after = ask(hass, predicted_entry)
+    assert after["predicted"] == kept
+    assert [row[2]["energy"] for row in after["ahead"]] == pytest.approx([22.0 + 0.5 * 1.255, 23.0 + 0.5 * 1.255])
+
+    # Once the known prices have ended, the hour under way is predicted too.
+    freezer.move_to(at(2026, 12, 2, 13, 20))
+    assert [row[0] for row in ask(hass, predicted_entry)["ahead"]] == [at(2026, 12, 2, h).isoformat() for h in (13, 14)]

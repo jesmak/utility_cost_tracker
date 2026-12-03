@@ -14,9 +14,21 @@ import { browserLanguage, translate } from "./localize/localize";
 import { hourOf, periodStart, shift } from "./periods";
 import { plotStyles, scaleRoom } from "./plot";
 import "./price-editor";
-import { COLOR_BY, DEFAULT_HOURS_PAST, SCOPES, showsCharts, showsPart, showsSplit, splitsBars } from "./price-types";
+import {
+    PREDICTION_STARTS,
+    predictionStart,
+    COLOR_BY,
+    DEFAULT_HOURS_PAST,
+    SCOPES,
+    showsCharts,
+    showsPart,
+    showsSplit,
+    splitsBars,
+} from "./price-types";
 import type { Scope, UtilityPriceCardConfig } from "./price-types";
 import {
+    predictedSlots,
+    underWay,
     DAY_MS,
     HOUR_MS,
     changingOnly,
@@ -139,6 +151,9 @@ export class UtilityPriceCard extends LitElement {
         if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
             throw fail("invalid_prediction_days");
         }
+        if (config.prediction_start != null && !PREDICTION_STARTS.includes(config.prediction_start)) {
+            throw fail("invalid_prediction_start");
+        }
         if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
             throw fail("invalid_color_by");
         }
@@ -243,14 +258,28 @@ export class UtilityPriceCard extends LitElement {
             config.hours_future ?? undefined,
             this.zone(),
         );
-        const predictions = showsPart(config, "show_match") ? matched(prices, from, to) : [];
-        const miss = predictions.length ? meanMiss(prices, from, to) : undefined;
-        const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : undefined;
-        const ahead = showsPart(config, "show_prediction") ? this.limited(prices.ahead) : [];
         const shown = within(prices.known, from, to);
+        const knownEnd = prices.known.at(-1)!.end;
+        const ended = knownEnd <= this.now;
+        const charted = showsPart(config, "show_chart") && (!ended || shown.length > 0);
+        // The prediction's chart has the known prices left from its start on, or what was predicted of them.
+        const start = predictionStart(config);
+        const begin = start === "now" ? underWay(prices.known, this.now, this.zone()) : start === "chart_end" ? to : knownEnd;
+        const knownToo = start !== "now" || (config.show_known_prices ?? true);
+        const left = ended ? [] : knownToo ? within(prices.known, begin, Infinity) : predictedSlots(prices, begin);
+        const all = [...left, ...prices.ahead];
+        const aheadFrom = left.length && knownToo ? begin : all[0]?.start;
+        const ahead = showsPart(config, "show_prediction") ? this.limited(all, aheadFrom) : [];
+        const known = knownToo ? ahead.filter((slot) => left.includes(slot)) : [];
+        const boundary = known.at(-1)?.end;
+        const match = showsPart(config, "show_match");
+        const predictions = match ? matched(prices, from, to) : [];
+        const further = match && boundary !== undefined ? matched(prices, aheadFrom, boundary) : [];
+        const miss = predictions.length || further.length ? meanMiss(prices, from, Math.max(to, boundary ?? to)) : undefined;
+        const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : undefined;
         const room = [
-            ...(showsPart(config, "show_chart") ? this.scale(prices, shown, predictions).numbers : []),
-            ...(ahead.length ? this.scale(prices, ahead, []).numbers : []),
+            ...(charted ? this.scale(prices, shown, predictions).numbers : []),
+            ...(ahead.length ? this.scale(prices, ahead, further).numbers : []),
         ];
         const name = config.title || site.name;
         return html`
@@ -315,9 +344,12 @@ export class UtilityPriceCard extends LitElement {
                               </div>`
                             : nothing
                     }
+                    ${charted ? this.chart("known", site, prices, shown, predictions, from, to, digits, room) : nothing}
                     ${
-                        showsPart(config, "show_chart")
-                            ? this.chart("known", site, prices, shown, predictions, from, to, digits, room)
+                        ended
+                            ? html`<div class="part ended">
+                                  ${this.text("card.prices_ended").replace("{time}", this.format(knownEnd, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }))}
+                              </div>`
                             : nothing
                     }
                     ${
@@ -337,10 +369,10 @@ export class UtilityPriceCard extends LitElement {
                               </div>`
                             : nothing
                     }
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1)!.end, digits, room) : nothing}
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1)!.end, digits, room, boundary) : nothing}
                     ${
-                        showsPart(config, "show_price_legend") && (showsPart(config, "show_chart") || ahead.length)
-                            ? this.legend(site, prices, showsPart(config, "show_chart") && predictions.length > 0, price)
+                        showsPart(config, "show_price_legend") && (charted || ahead.length)
+                            ? this.legend(site, prices, (charted && predictions.length > 0) || further.length > 0, price)
                             : nothing
                     }
                 </div>
@@ -348,13 +380,13 @@ export class UtilityPriceCard extends LitElement {
         `;
     }
 
-    /** The prediction's first days, as many as are set. */
-    private limited(ahead: Slot[]): Slot[] {
+    /** The prediction's chart's first days from its start on, as many as are set. */
+    private limited(ahead: Slot[], from = ahead[0]?.start): Slot[] {
         const days = this.config?.prediction_days;
         if (!days || !ahead.length) {
             return ahead;
         }
-        const end = shift("day", periodStart("day", ahead[0].start, this.zone()), days, this.zone());
+        const end = shift("day", periodStart("day", from, this.zone()), days, this.zone());
         return ahead.filter((slot) => slot.start < end);
     }
 
@@ -403,6 +435,8 @@ export class UtilityPriceCard extends LitElement {
         digits: number,
         /** Both charts' numbers, so the two start at the same place. */
         room: string[],
+        /** Where the known prices at the prediction's start end. */
+        boundary?: number,
     ): TemplateResult {
         const { step, above, bottom, ticks, numbers } = this.scale(prices, slots, predictions);
         const span = above * step + bottom || 1;
@@ -411,12 +445,16 @@ export class UtilityPriceCard extends LitElement {
         const across = (at: number) => ((at - from) / (to - from)) * 1000;
         const gap = slots.length < DENSE_FROM ? 0.16 : 0;
         const pointed = this.pointed?.chart === name ? slots.find((slot) => slot.start === this.pointed!.start) : undefined;
-        const label = this.text(name === "known" ? "card.price_chart" : "card.prediction_chart");
-        return html`<div class="part chart ${name}">
+        // Without a prediction, the known prices are all the prediction's chart has.
+        const mixed = boundary !== undefined && boundary < to;
+        const guesses = name === "ahead" && (boundary === undefined || mixed);
+        const label = this.text(guesses ? "card.prediction_chart" : "card.price_chart");
+        return html`<div class="part chart ${name} ${mixed ? "mixed" : ""}">
             ${
                 name === "ahead"
                     ? html`<div class="line">
-                          <span>${this.text("card.prediction")}</span><span>${this.day(from)} – ${this.day(to - 1)}</span>
+                          <span>${guesses ? this.text("card.prediction") : nothing}</span
+                          ><span>${this.day(from)} – ${this.day(to - 1)}</span>
                       </div>`
                     : nothing
             }
@@ -441,6 +479,7 @@ export class UtilityPriceCard extends LitElement {
                     }}
                 >
                     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                        ${mixed ? svg`<rect class="settled" x="0" y="0" width=${across(boundary!)} height="100" />` : nothing}
                         ${ticks
                             .filter((tick) => !edge(tick))
                             .map((tick) => {
@@ -454,7 +493,8 @@ export class UtilityPriceCard extends LitElement {
                             const start = across(Math.max(slot.start, from));
                             const width = (across(Math.min(slot.end, to)) - start) * (1 - gap);
                             const past = name === "known" && slot.end <= this.now;
-                            return svg`<g class="${past ? "past" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
+                            const guess = name === "ahead" && slot.start >= (boundary ?? from);
+                            return svg`<g class="${past ? "past" : ""} ${guess ? "guess" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
                         })}
                         ${
                             pointed
@@ -463,13 +503,14 @@ export class UtilityPriceCard extends LitElement {
                                 : nothing
                         }
                         ${this.predictedLine(predictions, across, place)}
+                        ${mixed ? svg`<line class="boundary" x1=${across(boundary!)} x2=${across(boundary!)} y1="0" y2="100" />` : nothing}
                         ${
                             this.now >= from && this.now < to
                                 ? svg`<line class="now-line" x1=${across(this.now)} x2=${across(this.now)} y1="0" y2="100" />`
                                 : nothing
                         }
                     </svg>
-                    ${pointed ? this.tip(name, prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1000) : nothing}
+                    ${pointed ? this.tip(name === "ahead" && pointed.start >= (boundary ?? from) ? "ahead" : "known", prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1000) : nothing}
                 </div>
             </div>
             <div class="axis-row" aria-hidden="true">
@@ -1101,8 +1142,19 @@ export class UtilityPriceCard extends LitElement {
                 .past {
                     opacity: 0.42;
                 }
-                .chart.ahead g {
+                .guess {
                     opacity: 0.75;
+                }
+                .mixed .guess {
+                    opacity: 0.6;
+                }
+                /* The known prices at the prediction's start, on a ground of their own up to a line. */
+                .settled {
+                    fill: var(--plot-grid);
+                }
+                .boundary {
+                    stroke: var(--secondary-text-color);
+                    stroke-width: 1.5;
                 }
                 .pointed {
                     fill: var(--primary-text-color);
@@ -1121,6 +1173,9 @@ export class UtilityPriceCard extends LitElement {
                     stroke-width: 3;
                     stroke-dasharray: none;
                     opacity: 0.6;
+                }
+                .ended {
+                    color: var(--secondary-text-color);
                 }
                 .now-line {
                     stroke: var(--primary-text-color);

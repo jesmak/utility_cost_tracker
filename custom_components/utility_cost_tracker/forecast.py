@@ -139,9 +139,9 @@ def known_prices(ledger: Ledger, spot: Mapping[str, list[Slot]], scale: float, z
 
 
 def predicted_prices(
-    ledger: Ledger, predictions: Mapping[str, list[Slot]], after: datetime, scale: float, zone: tzinfo | None
+    ledger: Ledger, predictions: Mapping[str, list[Slot]], after: datetime, now: datetime, scale: float, zone: tzinfo | None
 ) -> list[PricedSlot]:
-    """The slots predicted from a moment on, priced. An item's prediction is turned into what its price would be as
+    """The slots predicted from a moment on that haven't ended, priced. An item's prediction is turned into what its price would be as
     entered, so the addition and the tax are the item's own."""
     items = [item for item in _sensor_items(ledger) if predictions.get(item.prediction_entity or "")]
     if not items:
@@ -159,7 +159,7 @@ def predicted_prices(
             price = price / tax if item.prediction_includes_tax else price * tax
         return price + item.addend
 
-    slots = [slot for slot in predictions[items[0].prediction_entity or ""] if slot.start >= after]
+    slots = [slot for slot in predictions[items[0].prediction_entity or ""] if slot.start >= after and slot.end > now]
     return _priced(ledger, slots, entered, scale, zone)
 
 

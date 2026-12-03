@@ -24,6 +24,10 @@ export const COLOR_BY: ColorBy[] = ["elements", "thresholds"];
 export type Scope = "all" | "changing";
 export const SCOPES: Scope[] = ["all", "changing"];
 
+/** Where the prediction's chart starts: where the known prices end, now, or where the chart of known prices ends. */
+export type PredictionStart = "known_end" | "now" | "chart_end";
+export const PREDICTION_STARTS: PredictionStart[] = ["known_end", "now", "chart_end"];
+
 export const DEFAULT_HOURS_PAST = 6;
 
 export interface UtilityPriceCardConfig
@@ -37,6 +41,10 @@ export interface UtilityPriceCardConfig
     hours_future?: number;
     /** The most days of the prediction shown, the first day included. All when left out. */
     prediction_days?: number;
+    /** Where the chart above ends when left out, or without it, where the known prices end. */
+    prediction_start?: PredictionStart;
+    /** Whether a prediction's chart that starts now has the known prices, rather than what was predicted of them. */
+    show_known_prices?: boolean;
     color_by?: ColorBy;
     /** Colours for elements, by their ids: Home Assistant's named colours or any CSS colours. Others keep the theme's. */
     colors?: Record<string, string>;
@@ -54,6 +62,12 @@ export interface UtilityPriceCardConfig
 /** Whether a chart is drawn, the prediction's only when there is one. */
 export function showsCharts(config: UtilityPriceCardConfig | undefined): boolean {
     return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+}
+
+/** Where the prediction's chart starts. Without the chart above, it can't start where that ends. */
+export function predictionStart(config: UtilityPriceCardConfig): PredictionStart {
+    const start = config.prediction_start ?? "chart_end";
+    return start === "chart_end" && !showsPart(config, "show_chart") ? "known_end" : start;
 }
 
 /** Whether the bars are split by element. */

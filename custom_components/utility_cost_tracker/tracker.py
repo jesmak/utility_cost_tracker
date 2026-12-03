@@ -226,19 +226,20 @@ class Tracker:
         return item_prices(self.ledger, self.spot, now, now.tzinfo)
 
     def predicted(self) -> list[PricedSlot]:
-        """What is predicted from where the known prices end. Nothing while the known prices haven't been read, as the
-        prediction's source may have rewritten the hours they cover."""
+        """What is predicted from where the known prices end, or from the slot under way once they have ended."""
         end = self.prices.known_end()
-        if end is None or not self.spot:
+        if end is None:
             return []
         now = dt_util.now()
-        return predicted_prices(self.ledger, self._predictions, max(end, now), self._scale(), now.tzinfo)
+        return predicted_prices(self.ledger, self._predictions, end, now, self._scale(), now.tzinfo)
 
     @callback
     def _keep_prices(self) -> None:
         now = dt_util.now()
         self.prices.add_known(self._known(), now)
-        self.prices.add_predicted(self.predicted(), now)
+        # Not while the known prices haven't been read, as the prediction's source may have rewritten the hours they cover.
+        if self.spot:
+            self.prices.add_predicted(self.predicted(), now)
         self.prices.prune(now)
         self._prices_store.async_delay_save(self.prices.dump, SAVE_DELAY)
 

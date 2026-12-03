@@ -1256,7 +1256,8 @@ var en_default = {
     invalid_thresholds: "Invalid thresholds. It must be a list, each with a value and a color.",
     no_prices: "The site has no known prices right now",
     invalid_scope: "Invalid scope. It must be all or changing.",
-    invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number."
+    invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number.",
+    invalid_prediction_start: "Invalid prediction_start. It must be known_end, now or chart_end."
   },
   periods: {
     hour: "Hour",
@@ -1310,7 +1311,8 @@ var en_default = {
     below: "under {value}",
     above: "{value} or more",
     price_chart: "Prices",
-    prediction_chart: "Predicted prices"
+    prediction_chart: "Predicted prices",
+    prices_ended: "Known prices ended on {time}"
   },
   editor: {
     site: "Site",
@@ -1387,7 +1389,13 @@ var en_default = {
     grey_others: "Other elements in grey",
     grey_others_helper: "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
     prediction_days: "Days of prediction at most",
-    prediction_days_helper: "Leave it empty to show the whole prediction"
+    prediction_days_helper: "Leave it empty to show the whole prediction",
+    prediction_start: "Prediction starts",
+    prediction_start_known_end: "From the end of known prices",
+    prediction_start_now: "From the current time",
+    prediction_start_chart_end: "From the end of the price chart",
+    show_known_prices: "Show the known prices in the prediction chart",
+    show_known_prices_helper: "Otherwise what was predicted of them is shown"
   }
 };
 
@@ -1414,7 +1422,8 @@ var fi_default = {
     invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
     no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
     invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
-    invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku."
+    invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
+    invalid_prediction_start: "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end."
   },
   periods: {
     hour: "Tunti",
@@ -1468,7 +1477,8 @@ var fi_default = {
     below: "alle {value}",
     above: "v\xE4hint\xE4\xE4n {value}",
     price_chart: "Hinnat",
-    prediction_chart: "Ennustetut hinnat"
+    prediction_chart: "Ennustetut hinnat",
+    prices_ended: "Tiedossa olevat hinnat loppuivat {time}"
   },
   editor: {
     site: "Kohde",
@@ -1545,7 +1555,13 @@ var fi_default = {
     grey_others: "Muut osat harmaina",
     grey_others_helper: "Vain osa, jota rajat koskevat, saa rajan v\xE4rin. Kokonaishinnalla se on muuttuva hinta.",
     prediction_days: "Ennustetta enint\xE4\xE4n (p\xE4iv\xE4\xE4)",
-    prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste"
+    prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste",
+    prediction_start: "Ennusteen alku",
+    prediction_start_known_end: "Tiedossa olevien hintojen lopusta",
+    prediction_start_now: "Nykyhetkest\xE4",
+    prediction_start_chart_end: "Hintakaavion lopusta",
+    show_known_prices: "N\xE4yt\xE4 tiedossa olevat hinnat ennustekaaviossa",
+    show_known_prices_helper: "Muuten niiden kohdalla n\xE4ytet\xE4\xE4n, mit\xE4 niist\xE4 ennustettiin"
   }
 };
 
@@ -1977,9 +1993,14 @@ var PRICE_PARTS = [
 ];
 var COLOR_BY = ["elements", "thresholds"];
 var SCOPES = ["all", "changing"];
+var PREDICTION_STARTS = ["known_end", "now", "chart_end"];
 var DEFAULT_HOURS_PAST = 6;
 function showsCharts(config) {
   return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+}
+function predictionStart(config) {
+  const start = config.prediction_start ?? "chart_end";
+  return start === "chart_end" && !showsPart(config, "show_chart") ? "known_end" : start;
 }
 function splitsBars(config) {
   return config?.color_by !== "thresholds" || Boolean(config.split_thresholds);
@@ -1998,7 +2019,8 @@ var DEFAULTS2 = {
   scope: "all",
   color_by: "elements",
   split_thresholds: false,
-  grey_others: false
+  grey_others: false,
+  show_known_prices: true
 };
 function schema2(site, config, text) {
   const hours = { number: { min: 0, max: 168, step: 1, mode: "box", unit_of_measurement: "h" } };
@@ -2026,7 +2048,21 @@ function schema2(site, config, text) {
       { name: "hours_past", selector: hours },
       { name: "hours_future", selector: hours }
     ] : [],
-    ...showsPart(config, "show_prediction") ? [{ name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }] : [],
+    ...showsPart(config, "show_prediction") ? [
+      {
+        name: "prediction_start",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: PREDICTION_STARTS.filter((value) => value !== "chart_end" || showsPart(config, "show_chart")).map(
+              (value) => ({ value, label: text(`editor.prediction_start_${value}`) })
+            )
+          }
+        }
+      },
+      ...predictionStart(config) === "now" ? [{ name: "show_known_prices", selector: { boolean: {} } }] : [],
+      { name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }
+    ] : [],
     {
       name: "color_by",
       selector: {
@@ -2105,7 +2141,7 @@ var UtilityPriceCardEditor = class extends i4 {
     return b2`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS2, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR) }}
+                .data=${{ ...DEFAULTS2, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR), prediction_start: predictionStart(this.config) }}
                 .schema=${schema2(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
@@ -2147,6 +2183,11 @@ var UtilityPriceCardEditor = class extends i4 {
     }
     if (typeof config.hours_future !== "number") {
       delete config.hours_future;
+    }
+    const unset = { ...config, prediction_start: void 0 };
+    const untouched = !this.config.prediction_start && config.prediction_start === predictionStart(this.config);
+    if (untouched || predictionStart(config) === predictionStart(unset)) {
+      delete config.prediction_start;
     }
     if (!(Number(config.prediction_days) > 0)) {
       delete config.prediction_days;
@@ -2238,17 +2279,32 @@ function slotAt(slots, at) {
   return slots.find((slot) => slot.start <= at && at < slot.end);
 }
 function range(known, now, past, future, zone) {
-  const base = Math.min(periodStart("hour", now, zone), slotAt(known, now)?.start ?? Infinity);
+  const base = underWay(known, now, zone);
   const end = known.at(-1)?.end ?? base;
   const from = Math.max(base - past * HOUR_MS3, known[0]?.start ?? base);
   const to = future === void 0 ? end : Math.min(base + future * HOUR_MS3, end);
   return { from: Math.min(from, base), to: Math.max(to, base + HOUR_MS3) };
+}
+function underWay(known, now, zone) {
+  return Math.min(periodStart("hour", now, zone), slotAt(known, now)?.start ?? Infinity);
 }
 function within(slots, from, to) {
   return slots.filter((slot) => slot.end > from && slot.start < to);
 }
 function matched(prices, from, to) {
   return within(prices.predicted, from, to).filter((prediction) => within(prices.known, prediction.start, prediction.end).length).map((prediction) => ({ ...prediction, start: Math.max(prediction.start, from), end: Math.min(prediction.end, to) }));
+}
+function predictedSlots(prices, from) {
+  const movers = prices.parts.filter((part) => part.moves);
+  return matched(prices, from, Infinity).map(({ start, end, total }) => {
+    const slots = within(prices.known, start, end);
+    const difference = total - meanPrice(slots, (slot) => slot.total);
+    const shown2 = Object.fromEntries(prices.parts.map((part) => [part.id, meanPrice(slots, (slot) => slot.prices[part.id] ?? 0)]));
+    for (const part of movers) {
+      shown2[part.id] += difference / movers.length;
+    }
+    return { start, end, total, whole: meanPrice(slots, (slot) => slot.whole) + difference, prices: shown2 };
+  });
 }
 function meanMiss(prices, from, to) {
   let sum = 0;
@@ -2371,6 +2427,9 @@ var UtilityPriceCard = class extends i4 {
     if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
       throw fail("invalid_prediction_days");
     }
+    if (config.prediction_start != null && !PREDICTION_STARTS.includes(config.prediction_start)) {
+      throw fail("invalid_prediction_start");
+    }
     if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
       throw fail("invalid_color_by");
     }
@@ -2464,14 +2523,27 @@ var UtilityPriceCard = class extends i4 {
       config.hours_future ?? void 0,
       this.zone()
     );
-    const predictions = showsPart(config, "show_match") ? matched(prices, from, to) : [];
-    const miss = predictions.length ? meanMiss(prices, from, to) : void 0;
-    const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
-    const ahead = showsPart(config, "show_prediction") ? this.limited(prices.ahead) : [];
     const shown2 = within(prices.known, from, to);
+    const knownEnd = prices.known.at(-1).end;
+    const ended = knownEnd <= this.now;
+    const charted = showsPart(config, "show_chart") && (!ended || shown2.length > 0);
+    const start = predictionStart(config);
+    const begin = start === "now" ? underWay(prices.known, this.now, this.zone()) : start === "chart_end" ? to : knownEnd;
+    const knownToo = start !== "now" || (config.show_known_prices ?? true);
+    const left = ended ? [] : knownToo ? within(prices.known, begin, Infinity) : predictedSlots(prices, begin);
+    const all = [...left, ...prices.ahead];
+    const aheadFrom = left.length && knownToo ? begin : all[0]?.start;
+    const ahead = showsPart(config, "show_prediction") ? this.limited(all, aheadFrom) : [];
+    const known = knownToo ? ahead.filter((slot) => left.includes(slot)) : [];
+    const boundary = known.at(-1)?.end;
+    const match = showsPart(config, "show_match");
+    const predictions = match ? matched(prices, from, to) : [];
+    const further = match && boundary !== void 0 ? matched(prices, aheadFrom, boundary) : [];
+    const miss = predictions.length || further.length ? meanMiss(prices, from, Math.max(to, boundary ?? to)) : void 0;
+    const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
     const room = [
-      ...showsPart(config, "show_chart") ? this.scale(prices, shown2, predictions).numbers : [],
-      ...ahead.length ? this.scale(prices, ahead, []).numbers : []
+      ...charted ? this.scale(prices, shown2, predictions).numbers : [],
+      ...ahead.length ? this.scale(prices, ahead, further).numbers : []
     ];
     const name = config.title || site.name;
     return b2`
@@ -2511,7 +2583,10 @@ var UtilityPriceCard = class extends i4 {
     )}
                                             </div>` : A}
                               </div>` : A}
-                    ${showsPart(config, "show_chart") ? this.chart("known", site, prices, shown2, predictions, from, to, digits, room) : A}
+                    ${charted ? this.chart("known", site, prices, shown2, predictions, from, to, digits, room) : A}
+                    ${ended ? b2`<div class="part ended">
+                                  ${this.text("card.prices_ended").replace("{time}", this.format(knownEnd, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }))}
+                              </div>` : A}
                     ${miss === void 0 ? A : b2`<div class="part line">
                                   <span title=${this.text("card.miss")}>${this.text("card.miss")}</span
                                   ><b>${price(miss)} ${site.price_unit}</b>
@@ -2521,19 +2596,19 @@ var UtilityPriceCard = class extends i4 {
                                   ${this.tile("card.mean", price(facts.average), facts.left)}
                                   ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
                               </div>` : A}
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1).end, digits, room) : A}
-                    ${showsPart(config, "show_price_legend") && (showsPart(config, "show_chart") || ahead.length) ? this.legend(site, prices, showsPart(config, "show_chart") && predictions.length > 0, price) : A}
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1).end, digits, room, boundary) : A}
+                    ${showsPart(config, "show_price_legend") && (charted || ahead.length) ? this.legend(site, prices, charted && predictions.length > 0 || further.length > 0, price) : A}
                 </div>
             </ha-card>
         `;
   }
-  /** The prediction's first days, as many as are set. */
-  limited(ahead) {
+  /** The prediction's chart's first days from its start on, as many as are set. */
+  limited(ahead, from = ahead[0]?.start) {
     const days = this.config?.prediction_days;
     if (!days || !ahead.length) {
       return ahead;
     }
-    const end = shift("day", periodStart("day", ahead[0].start, this.zone()), days, this.zone());
+    const end = shift("day", periodStart("day", from, this.zone()), days, this.zone());
     return ahead.filter((slot) => slot.start < end);
   }
   /** Whether there are thresholds to colour the figures by. */
@@ -2566,7 +2641,7 @@ var UtilityPriceCard = class extends i4 {
     const numbers = ticks.map((tick) => this.number(tick * step2, 0, decimals(step2)));
     return { step: step2, above, bottom, ticks, numbers };
   }
-  chart(name, site, prices, slots, predictions, from, to, digits, room) {
+  chart(name, site, prices, slots, predictions, from, to, digits, room, boundary) {
     const { step: step2, above, bottom, ticks, numbers } = this.scale(prices, slots, predictions);
     const span = above * step2 + bottom || 1;
     const place = (value) => (above * step2 - value) / span * 100;
@@ -2574,10 +2649,13 @@ var UtilityPriceCard = class extends i4 {
     const across = (at) => (at - from) / (to - from) * 1e3;
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
     const pointed = this.pointed?.chart === name ? slots.find((slot) => slot.start === this.pointed.start) : void 0;
-    const label = this.text(name === "known" ? "card.price_chart" : "card.prediction_chart");
-    return b2`<div class="part chart ${name}">
+    const mixed = boundary !== void 0 && boundary < to;
+    const guesses = name === "ahead" && (boundary === void 0 || mixed);
+    const label = this.text(guesses ? "card.prediction_chart" : "card.price_chart");
+    return b2`<div class="part chart ${name} ${mixed ? "mixed" : ""}">
             ${name === "ahead" ? b2`<div class="line">
-                          <span>${this.text("card.prediction")}</span><span>${this.day(from)} – ${this.day(to - 1)}</span>
+                          <span>${guesses ? this.text("card.prediction") : A}</span
+                          ><span>${this.day(from)} – ${this.day(to - 1)}</span>
                       </div>` : A}
             <div class="frame">
                 <div class="scale" data-room=${scaleRoom(room)} aria-hidden="true">
@@ -2599,6 +2677,7 @@ var UtilityPriceCard = class extends i4 {
     }}
                 >
                     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                        ${mixed ? w`<rect class="settled" x="0" y="0" width=${across(boundary)} height="100" />` : A}
                         ${ticks.filter((tick) => !edge(tick)).map((tick) => {
       const y3 = place(tick * step2);
       return w`<line class="grid ${tick === 0 ? "zero" : ""}" x1="0" x2="1000" y1=${y3} y2=${y3} />`;
@@ -2610,14 +2689,16 @@ var UtilityPriceCard = class extends i4 {
       const start = across(Math.max(slot.start, from));
       const width = (across(Math.min(slot.end, to)) - start) * (1 - gap);
       const past = name === "known" && slot.end <= this.now;
-      return w`<g class="${past ? "past" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
+      const guess = name === "ahead" && slot.start >= (boundary ?? from);
+      return w`<g class="${past ? "past" : ""} ${guess ? "guess" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
     })}
                         ${pointed ? w`<rect class="pointed" x=${across(Math.max(pointed.start, from))} y="0" height="100"
                                       width=${across(Math.min(pointed.end, to)) - across(Math.max(pointed.start, from))} />` : A}
                         ${this.predictedLine(predictions, across, place)}
+                        ${mixed ? w`<line class="boundary" x1=${across(boundary)} x2=${across(boundary)} y1="0" y2="100" />` : A}
                         ${this.now >= from && this.now < to ? w`<line class="now-line" x1=${across(this.now)} x2=${across(this.now)} y1="0" y2="100" />` : A}
                     </svg>
-                    ${pointed ? this.tip(name, prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
+                    ${pointed ? this.tip(name === "ahead" && pointed.start >= (boundary ?? from) ? "ahead" : "known", prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
                 </div>
             </div>
             <div class="axis-row" aria-hidden="true">
@@ -3167,8 +3248,19 @@ var UtilityPriceCard = class extends i4 {
                 .past {
                     opacity: 0.42;
                 }
-                .chart.ahead g {
+                .guess {
                     opacity: 0.75;
+                }
+                .mixed .guess {
+                    opacity: 0.6;
+                }
+                /* The known prices at the prediction's start, on a ground of their own up to a line. */
+                .settled {
+                    fill: var(--plot-grid);
+                }
+                .boundary {
+                    stroke: var(--secondary-text-color);
+                    stroke-width: 1.5;
                 }
                 .pointed {
                     fill: var(--primary-text-color);
@@ -3187,6 +3279,9 @@ var UtilityPriceCard = class extends i4 {
                     stroke-width: 3;
                     stroke-dasharray: none;
                     opacity: 0.6;
+                }
+                .ended {
+                    color: var(--secondary-text-color);
                 }
                 .now-line {
                     stroke: var(--primary-text-color);

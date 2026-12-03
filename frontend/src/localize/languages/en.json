@@ -20,7 +20,8 @@
         "invalid_thresholds": "Invalid thresholds. It must be a list, each with a value and a color.",
         "no_prices": "The site has no known prices right now",
         "invalid_scope": "Invalid scope. It must be all or changing.",
-        "invalid_prediction_days": "Invalid prediction_days. It must be a positive whole number."
+        "invalid_prediction_days": "Invalid prediction_days. It must be a positive whole number.",
+        "invalid_prediction_start": "Invalid prediction_start. It must be known_end, now or chart_end."
     },
     "periods": {
         "hour": "Hour",
@@ -74,7 +75,8 @@
         "below": "under {value}",
         "above": "{value} or more",
         "price_chart": "Prices",
-        "prediction_chart": "Predicted prices"
+        "prediction_chart": "Predicted prices",
+        "prices_ended": "Known prices ended on {time}"
     },
     "editor": {
         "site": "Site",
@@ -151,6 +153,12 @@
         "grey_others": "Other elements in grey",
         "grey_others_helper": "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
         "prediction_days": "Days of prediction at most",
-        "prediction_days_helper": "Leave it empty to show the whole prediction"
+        "prediction_days_helper": "Leave it empty to show the whole prediction",
+        "prediction_start": "Prediction starts",
+        "prediction_start_known_end": "From the end of known prices",
+        "prediction_start_now": "From the current time",
+        "prediction_start_chart_end": "From the end of the price chart",
+        "show_known_prices": "Show the known prices in the prediction chart",
+        "show_known_prices_helper": "Otherwise what was predicted of them is shown"
     }
 }

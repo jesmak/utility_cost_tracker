@@ -125,11 +125,16 @@ export function range(
     future: number | undefined,
     zone: string | undefined,
 ): { from: number; to: number } {
-    const base = Math.min(periodStart("hour", now, zone), slotAt(known, now)?.start ?? Infinity);
+    const base = underWay(known, now, zone);
     const end = known.at(-1)?.end ?? base;
     const from = Math.max(base - past * HOUR_MS, known[0]?.start ?? base);
     const to = future === undefined ? end : Math.min(base + future * HOUR_MS, end);
     return { from: Math.min(from, base), to: Math.max(to, base + HOUR_MS) };
+}
+
+/** The start of the hour under way, or of the slot under way when it is longer, such as a day's. */
+export function underWay(known: Slot[], now: number, zone: string | undefined): number {
+    return Math.min(periodStart("hour", now, zone), slotAt(known, now)?.start ?? Infinity);
 }
 
 export function within<T extends { start: number; end: number }>(slots: T[], from: number, to: number): T[] {
@@ -141,6 +146,23 @@ export function matched(prices: Prices, from: number, to: number): Prediction[] 
     return within(prices.predicted, from, to)
         .filter((prediction) => within(prices.known, prediction.start, prediction.end).length)
         .map((prediction) => ({ ...prediction, start: Math.max(prediction.start, from), end: Math.min(prediction.end, to) }));
+}
+
+/**
+ * What was predicted of the known prices from a moment on, as slots. The total is all that was kept of a prediction, so
+ * what it differs by from the known price is put on the elements a price sensor moves, evenly if there are several.
+ */
+export function predictedSlots(prices: Prices, from: number): Slot[] {
+    const movers = prices.parts.filter((part) => part.moves);
+    return matched(prices, from, Infinity).map(({ start, end, total }) => {
+        const slots = within(prices.known, start, end);
+        const difference = total - meanPrice(slots, (slot) => slot.total);
+        const shown = Object.fromEntries(prices.parts.map((part) => [part.id, meanPrice(slots, (slot) => slot.prices[part.id] ?? 0)]));
+        for (const part of movers) {
+            shown[part.id] += difference / movers.length;
+        }
+        return { start, end, total, whole: meanPrice(slots, (slot) => slot.whole) + difference, prices: shown };
+    });
 }
 
 /** How much the predictions in the range missed by on average, each against the mean of the prices it stood for. */

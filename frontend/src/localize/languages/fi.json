@@ -20,7 +20,8 @@
         "invalid_thresholds": "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivillä on value ja color.",
         "no_prices": "Kohteen hintoja ei ole juuri nyt tiedossa",
         "invalid_scope": "Virheellinen scope. Sen on oltava all tai changing.",
-        "invalid_prediction_days": "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku."
+        "invalid_prediction_days": "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
+        "invalid_prediction_start": "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end."
     },
     "periods": {
         "hour": "Tunti",
@@ -74,7 +75,8 @@
         "below": "alle {value}",
         "above": "vähintään {value}",
         "price_chart": "Hinnat",
-        "prediction_chart": "Ennustetut hinnat"
+        "prediction_chart": "Ennustetut hinnat",
+        "prices_ended": "Tiedossa olevat hinnat loppuivat {time}"
     },
     "editor": {
         "site": "Kohde",
@@ -151,6 +153,12 @@
         "grey_others": "Muut osat harmaina",
         "grey_others_helper": "Vain osa, jota rajat koskevat, saa rajan värin. Kokonaishinnalla se on muuttuva hinta.",
         "prediction_days": "Ennustetta enintään (päivää)",
-        "prediction_days_helper": "Tyhjänä näytetään koko ennuste"
+        "prediction_days_helper": "Tyhjänä näytetään koko ennuste",
+        "prediction_start": "Ennusteen alku",
+        "prediction_start_known_end": "Tiedossa olevien hintojen lopusta",
+        "prediction_start_now": "Nykyhetkestä",
+        "prediction_start_chart_end": "Hintakaavion lopusta",
+        "show_known_prices": "Näytä tiedossa olevat hinnat ennustekaaviossa",
+        "show_known_prices_helper": "Muuten niiden kohdalla näytetään, mitä niistä ennustettiin"
     }
 }

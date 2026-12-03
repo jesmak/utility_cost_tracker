@@ -214,6 +214,82 @@ describe("the price card", () => {
         expect(all(await show({ ...whole, show_chart: false, show_prediction: false }), ".split")).toHaveLength(1);
     });
 
+    it("starts the prediction with the known prices the chart above leaves out", async () => {
+        // Now is in hour 10, and six hours ahead leave out those from 16 to 24.
+        const card = await show({ hours_future: 6 });
+        expect(all(card, ".known g")).toHaveLength(12);
+        expect(all(card, ".ahead g")).toHaveLength(8 + 48);
+        expect(all(card, ".ahead g.guess")).toHaveLength(48);
+        expect(all(card, ".ahead .boundary")).toHaveLength(1);
+        // Predicted up to hour 20, so the line goes on over the first of them.
+        expect(all(card, ".ahead .predicted")).toHaveLength(1);
+        expect(all(await show({ hours_future: 6, show_match: false }), ".ahead .predicted")).toHaveLength(0);
+        // The days are counted from the chart's start, at 18.00 on the 3rd in Helsinki.
+        const short = await show({ hours_future: 6, prediction_days: 2 });
+        expect(all(short, ".ahead g")).toHaveLength(6 + 24);
+        expect(all(short, ".ahead g.guess")).toHaveLength(22);
+        expect(all(await show(), ".boundary")).toHaveLength(0);
+        // Without a prediction the known prices left out are all it has, and it isn't called one.
+        const alone = await show({ hours_future: 6 }, () => ({ ...rows(), ahead: [] }));
+        expect(all(alone, ".ahead g")).toHaveLength(8);
+        expect(all(alone, ".boundary, .guess")).toHaveLength(0);
+        expect(text(alone, ".ahead .line")).not.toContain("Prediction");
+    });
+
+    it("starts the prediction where it is set to", async () => {
+        const bars = async (config: Record<string, unknown>) => {
+            const card = await show({ hours_future: 6, ...config });
+            return [all(card, ".ahead g:not(.guess)").length, all(card, ".ahead g.guess").length];
+        };
+        expect(await bars({ prediction_start: "known_end" })).toEqual([0, 48]);
+        expect(await bars({ prediction_start: "chart_end" })).toEqual([8, 48]);
+        expect(await bars({ prediction_start: "now" })).toEqual([14, 48]);
+        // What was predicted of the known prices, up to hour 20, in their place.
+        expect(await bars({ prediction_start: "now", show_known_prices: false })).toEqual([0, 10 + 48]);
+        // The known prices' setting is of no account elsewhere.
+        expect(await bars({ prediction_start: "chart_end", show_known_prices: false })).toEqual([8, 48]);
+        // Without the chart above, it can't start from its end.
+        expect(await bars({ show_chart: false })).toEqual([0, 48]);
+        expect(await bars({ show_chart: false, prediction_start: "chart_end" })).toEqual([0, 48]);
+        expect(await bars({ show_chart: false, prediction_start: "now" })).toEqual([14, 48]);
+    });
+
+    it("says when the known prices have ended, and starts the prediction now whatever is set", async () => {
+        vi.setSystemTime(Date.parse("2026-12-04T09:20:00Z"));
+        const late = () => {
+            const answer = rows();
+            return { ...answer, ahead: answer.ahead.filter(([, end]) => Date.parse(end) > Date.now()) };
+        };
+        for (const prediction_start of ["known_end", "now", "chart_end"]) {
+            const card = await show({ prediction_start }, late);
+            expect(text(card, ".ended")).toContain("Known prices ended on");
+            expect(all(card, ".known")).toHaveLength(0);
+            expect(all(card, ".ahead g.guess")).toHaveLength(39);
+            expect(all(card, ".boundary")).toHaveLength(0);
+            card.remove();
+        }
+        // The hours back still have some.
+        const card = await show({ hours_past: 12 }, late);
+        expect(all(card, ".known g.past")).toHaveLength(3);
+        expect(all(card, ".ended")).toHaveLength(1);
+        expect(all(await show({ show_prediction: false }, late), ".ended")).toHaveLength(1);
+    });
+
+    it("names a known price in the prediction's chart as known", async () => {
+        const card = await show({ hours_future: 6 });
+        const plot = card.renderRoot.querySelector<HTMLElement>(".ahead .plot")!;
+        plot.getBoundingClientRect = () => ({ left: 0, width: 56 }) as DOMRect;
+        for (const [x, label] of [
+            [1.5, "Total"],
+            [20, "Prediction"],
+        ] as const) {
+            plot.dispatchEvent(new PointerEvent("pointermove", { clientX: x, pointerType: "mouse" }));
+            await card.updateComplete;
+            expect(text(card, ".tip")).toContain(label);
+            expect(text(card, ".tip")?.includes("Predicted")).toBe(label === "Total");
+        }
+    });
+
     it("says nothing of a prediction for a bar from before the first one", async () => {
         const card = await show({}, () => ({ ...rows(), predicted: rows().predicted.slice(15) }));
         const plot = card.renderRoot.querySelector<HTMLElement>(".known .plot")!;
@@ -252,6 +328,41 @@ describe("the price card", () => {
         expect(await names({ show_chart: false, show_prediction: false })).toEqual(["show_split"]);
     });
 
+    it("offers a start the prediction can have, and leaves the default out", async () => {
+        const editor = document.createElement("utility-price-card-editor");
+        editor.hass = hass(rows);
+        document.body.append(editor);
+        type Form = HTMLElement & { data: Record<string, unknown>; schema: { name: string; selector?: never }[] };
+        const form = async (config: Record<string, unknown>) => {
+            editor.setConfig({ type: "", site: "home", ...config });
+            await editor.updateComplete;
+            return editor.renderRoot.querySelector<Form>("ha-form")!;
+        };
+        const saved = async (config: Record<string, unknown>, change: Record<string, unknown>) => {
+            const element = await form(config);
+            const heard = new Promise<Record<string, unknown>>((resolve) =>
+                editor.addEventListener("config-changed", (event) => resolve((event as CustomEvent).detail.config), { once: true }),
+            );
+            element.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...element.data, ...change } } }));
+            return heard;
+        };
+        const starts = async (config: Record<string, unknown>) =>
+            JSON.stringify((await form(config)).schema.find((entry) => entry.name === "prediction_start")?.selector);
+        expect(await starts({})).toContain("chart_end");
+        expect(await starts({ show_chart: false })).not.toContain("chart_end");
+        expect((await form({})).data.prediction_start).toBe("chart_end");
+        expect((await form({ show_chart: false })).data.prediction_start).toBe("known_end");
+        const offersKnown = async (config: Record<string, unknown>) =>
+            (await form(config)).schema.some((entry) => entry.name === "show_known_prices");
+        expect(await offersKnown({ prediction_start: "now" })).toBe(true);
+        expect(await offersKnown({})).toBe(false);
+        expect(await saved({}, { prediction_start: "now" })).toHaveProperty("prediction_start", "now");
+        expect(await saved({ prediction_start: "now" }, { prediction_start: "chart_end" })).not.toHaveProperty("prediction_start");
+        // Switching the chart changes the default, and must not leave the old one behind as a choice.
+        expect(await saved({}, { show_chart: false })).not.toHaveProperty("prediction_start");
+        expect(await saved({ show_chart: false }, { show_chart: true })).not.toHaveProperty("prediction_start");
+    });
+
     it("says when the site has no prices, and refuses settings it can't use", async () => {
         expect(text(await show({}, () => ({ known: [], ahead: [], predicted: [] })), ".message")).toBe(
             "The site has no known prices right now",
@@ -263,6 +374,7 @@ describe("the price card", () => {
             { color_by: "mood" },
             { scope: "x" },
             { prediction_days: 0 },
+            { prediction_start: "noon" },
             { thresholds: 5 },
         ]) {
             expect(() => card.setConfig({ type: "custom:utility-price-card", ...bad } as never)).toThrow();

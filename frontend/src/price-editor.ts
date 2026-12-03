@@ -8,7 +8,17 @@ import { colorPlace, sells } from "./cost";
 import { scrollIndicatorData, scrollIndicatorSchema, tidyScrollIndicator } from "./fade";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { COLOR_BY, DEFAULT_HOURS_PAST, PRICE_PARTS, SCOPES, showsCharts, showsPart, splitsBars } from "./price-types";
+import {
+    COLOR_BY,
+    DEFAULT_HOURS_PAST,
+    PREDICTION_STARTS,
+    PRICE_PARTS,
+    SCOPES,
+    predictionStart,
+    showsCharts,
+    showsPart,
+    splitsBars,
+} from "./price-types";
 import type { PricePart, UtilityPriceCardConfig } from "./price-types";
 import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
 import type { Site } from "./types";
@@ -26,6 +36,7 @@ const DEFAULTS: Record<string, unknown> = {
     color_by: "elements",
     split_thresholds: false,
     grey_others: false,
+    show_known_prices: true,
 };
 
 function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (key: string) => string) {
@@ -59,7 +70,21 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
               ]
             : []),
         ...(showsPart(config, "show_prediction")
-            ? [{ name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }]
+            ? [
+                  {
+                      name: "prediction_start",
+                      selector: {
+                          select: {
+                              mode: "dropdown",
+                              options: PREDICTION_STARTS.filter((value) => value !== "chart_end" || showsPart(config, "show_chart")).map(
+                                  (value) => ({ value, label: text(`editor.prediction_start_${value}`) }),
+                              ),
+                          },
+                      },
+                  },
+                  ...(predictionStart(config) === "now" ? [{ name: "show_known_prices", selector: { boolean: {} } }] : []),
+                  { name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } },
+              ]
             : []),
         {
             name: "color_by",
@@ -152,7 +177,7 @@ export class UtilityPriceCardEditor extends LitElement {
         return html`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR) }}
+                .data=${{ ...DEFAULTS, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR), prediction_start: predictionStart(this.config) }}
                 .schema=${schema(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry: SchemaEntry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
@@ -202,6 +227,12 @@ export class UtilityPriceCardEditor extends LitElement {
         // Emptied, the future is all that is known. A zero is the current hour alone.
         if (typeof config.hours_future !== "number") {
             delete config.hours_future;
+        }
+        // Left at its default it is left out, as the default goes by whether the chart above is shown.
+        const unset = { ...config, prediction_start: undefined };
+        const untouched = !this.config.prediction_start && config.prediction_start === predictionStart(this.config);
+        if (untouched || predictionStart(config) === predictionStart(unset)) {
+            delete config.prediction_start;
         }
         if (!(Number(config.prediction_days) > 0)) {
             delete config.prediction_days;
