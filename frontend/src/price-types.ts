@@ -8,6 +8,7 @@ export const PRICE_PARTS = [
     "show_toggle",
     "show_current",
     "show_split",
+    "show_chart",
     "show_match",
     "show_tiles",
     "show_prediction",
@@ -48,6 +49,21 @@ export interface UtilityPriceCardConfig
     split_thresholds?: boolean;
     /** Whether only the element judged takes the threshold's colour in a split bar, and the others are grey. */
     grey_others?: boolean;
+}
+
+/** Whether a chart is drawn, the prediction's only when there is one. */
+export function showsCharts(config: UtilityPriceCardConfig | undefined): boolean {
+    return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+}
+
+/** Whether the bars are split by element. */
+export function splitsBars(config: UtilityPriceCardConfig | undefined): boolean {
+    return config?.color_by !== "thresholds" || Boolean(config.split_thresholds);
+}
+
+/** Whether the current price's split is shown, which goes by the charts' bars when there are any. */
+export function showsSplit(config: UtilityPriceCardConfig | undefined): boolean {
+    return showsPart(config, "show_split") && (!showsCharts(config) || splitsBars(config));
 }
 
 export function showsPart(config: UtilityPriceCardConfig | undefined, part: PricePart): boolean {

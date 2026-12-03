@@ -422,11 +422,12 @@ Add **Utility price** from the card picker and choose the site. The options can 
 | `scope`             | string  | What is shown first, or always without the switch. `all` is the whole price, `changing` the elements a price sensor moves alone                        | `all`      |
 | `show_toggle`       | boolean | The switch between the two, on a site with both kinds of elements                                                                                      | `true`     |
 | `show_current`      | boolean | The current price                                                                                                                                      | `true`     |
-| `show_split`        | boolean | The current price by element                                                                                                                           | `true`     |
+| `show_split`        | boolean | The current price by element, unless the charts' bars are coloured by thresholds and not split                                                         | `true`     |
+| `show_chart`        | boolean | The chart of known prices                                                                                                                              | `true`     |
 | `show_match`        | boolean | What was predicted, as a line over the known prices, and how much it missed by                                                                         | `true`     |
 | `show_tiles`        | boolean | The cheapest, average and most expensive of the known prices still ahead                                                                               | `true`     |
 | `show_prediction`   | boolean | The prediction chart                                                                                                                                   | `true`     |
-| `show_price_legend` | boolean | What the colours mean                                                                                                                                  | `true`     |
+| `show_price_legend` | boolean | What the colours mean, while a chart is shown                                                                                                          | `true`     |
 | `hours_past`        | number  | Hours shown before the current one                                                                                                                     | `6`        |
 | `hours_future`      | number  | Hours shown from the current one on. Empty shows all that is known                                                                                     |            |
 | `prediction_days`   | number  | The most days of the prediction shown, the first one included. Empty shows all of it                                                                   |            |

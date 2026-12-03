@@ -8,8 +8,8 @@ import { colorPlace, sells } from "./cost";
 import { scrollIndicatorData, scrollIndicatorSchema, tidyScrollIndicator } from "./fade";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { COLOR_BY, DEFAULT_HOURS_PAST, PRICE_PARTS, SCOPES, showsPart } from "./price-types";
-import type { UtilityPriceCardConfig } from "./price-types";
+import { COLOR_BY, DEFAULT_HOURS_PAST, PRICE_PARTS, SCOPES, showsCharts, showsPart, splitsBars } from "./price-types";
+import type { PricePart, UtilityPriceCardConfig } from "./price-types";
 import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
 import type { Site } from "./types";
 
@@ -35,6 +35,9 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
     // A card that only ever shows the changing price has nothing to split when one element makes it.
     const changing = config.scope === "changing" && !showsPart(config, "show_toggle") && moved.length > 0;
     const splits = !site || (changing ? moved : elements).length > 1;
+    const charts = showsCharts(config);
+    const offered = (part: PricePart) =>
+        part === "show_split" ? splits && (!charts || splitsBars(config)) : part === "show_price_legend" ? charts : true;
     return [
         { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
         { name: "title", selector: { text: {} } },
@@ -43,14 +46,18 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
             type: "expandable",
             flatten: true,
             title: text("editor.parts"),
-            schema: PRICE_PARTS.filter((name) => splits || name !== "show_split").map((name) => ({ name, selector: { boolean: {} } })),
+            schema: PRICE_PARTS.filter(offered).map((name) => ({ name, selector: { boolean: {} } })),
         },
         {
             name: "scope",
             selector: { select: { mode: "dropdown", options: SCOPES.map((value) => ({ value, label: text(`editor.scope_${value}`) })) } },
         },
-        { name: "hours_past", selector: hours },
-        { name: "hours_future", selector: hours },
+        ...(showsPart(config, "show_chart") || showsPart(config, "show_match")
+            ? [
+                  { name: "hours_past", selector: hours },
+                  { name: "hours_future", selector: hours },
+              ]
+            : []),
         ...(showsPart(config, "show_prediction")
             ? [{ name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }]
             : []),
@@ -92,10 +99,10 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
                             },
                         ]
                       : []),
-                  ...(splits ? [{ name: "split_thresholds", selector: { boolean: {} } }] : []),
-                  ...(splits && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []),
+                  ...(splits && charts ? [{ name: "split_thresholds", selector: { boolean: {} } }] : []),
+                  ...(splits && charts && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []),
               ]
-            : elements.length
+            : elements.length && charts
               ? [
                     {
                         // Not flattened, so the colours are an object by the elements' ids.

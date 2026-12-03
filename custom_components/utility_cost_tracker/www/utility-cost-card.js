@@ -1877,6 +1877,7 @@ var PRICE_PARTS = [
   "show_toggle",
   "show_current",
   "show_split",
+  "show_chart",
   "show_match",
   "show_tiles",
   "show_prediction",
@@ -1885,6 +1886,15 @@ var PRICE_PARTS = [
 var COLOR_BY = ["elements", "thresholds"];
 var SCOPES = ["all", "changing"];
 var DEFAULT_HOURS_PAST = 6;
+function showsCharts(config) {
+  return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+}
+function splitsBars(config) {
+  return config?.color_by !== "thresholds" || Boolean(config.split_thresholds);
+}
+function showsSplit(config) {
+  return showsPart(config, "show_split") && (!showsCharts(config) || splitsBars(config));
+}
 function showsPart(config, part) {
   return config?.[part] ?? true;
 }
@@ -1904,6 +1914,8 @@ function schema2(site, config, text) {
   const moved = elements.filter((element) => site?.items.some((item) => item.element === element.id && item.kind === "sensor"));
   const changing = config.scope === "changing" && !showsPart(config, "show_toggle") && moved.length > 0;
   const splits = !site || (changing ? moved : elements).length > 1;
+  const charts = showsCharts(config);
+  const offered = (part) => part === "show_split" ? splits && (!charts || splitsBars(config)) : part === "show_price_legend" ? charts : true;
   return [
     { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
     { name: "title", selector: { text: {} } },
@@ -1912,14 +1924,16 @@ function schema2(site, config, text) {
       type: "expandable",
       flatten: true,
       title: text("editor.parts"),
-      schema: PRICE_PARTS.filter((name) => splits || name !== "show_split").map((name) => ({ name, selector: { boolean: {} } }))
+      schema: PRICE_PARTS.filter(offered).map((name) => ({ name, selector: { boolean: {} } }))
     },
     {
       name: "scope",
       selector: { select: { mode: "dropdown", options: SCOPES.map((value) => ({ value, label: text(`editor.scope_${value}`) })) } }
     },
-    { name: "hours_past", selector: hours },
-    { name: "hours_future", selector: hours },
+    ...showsPart(config, "show_chart") || showsPart(config, "show_match") ? [
+      { name: "hours_past", selector: hours },
+      { name: "hours_future", selector: hours }
+    ] : [],
     ...showsPart(config, "show_prediction") ? [{ name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }] : [],
     {
       name: "color_by",
@@ -1956,9 +1970,9 @@ function schema2(site, config, text) {
           }
         }
       ] : [],
-      ...splits ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
-      ...splits && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
-    ] : elements.length ? [
+      ...splits && charts ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
+      ...splits && charts && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
+    ] : elements.length && charts ? [
       {
         // Not flattened, so the colours are an object by the elements' ids.
         name: "colors",
@@ -2197,6 +2211,7 @@ var READ_MS = 5 * 6e4;
 var TICK_MS = 6e4;
 var PADDING = 16;
 var GAP = 12;
+var HELD_GAP = 8;
 var HEADER_HEIGHT = 24;
 var TOGGLE_HEIGHT = 28;
 var CURRENT_HEIGHT = 40;
@@ -2204,9 +2219,9 @@ var SPLIT_HEIGHT = 18;
 var AXIS_HEIGHT = 18;
 var UNIT_HEIGHT = 14;
 var KNOWN_HEIGHT = 150;
-var KNOWN_LEAST = 76;
+var KNOWN_LEAST = 40;
 var AHEAD_HEIGHT = 90;
-var AHEAD_LEAST = 52;
+var AHEAD_LEAST = 36;
 var LABEL_HEIGHT = 18;
 var TILES_HEIGHT = 60;
 var LEGEND_HEIGHT = 20;
@@ -2216,6 +2231,7 @@ var UtilityPriceCard = class extends i4 {
     super();
     this.now = Date.now();
     this.filled = 0;
+    this.topped = false;
     this.asked = 0;
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     this.reads = 0;
@@ -2384,21 +2400,21 @@ var UtilityPriceCard = class extends i4 {
                                           </button>`
     )}
                               </div>` : A}
-                    ${showsPart(config, "show_current") || showsPart(config, "show_split") && prices.parts.length > 1 ? b2`<div class="part now">
+                    ${showsPart(config, "show_current") || showsSplit(config) && prices.parts.length > 1 ? b2`<div class="part now">
                                   ${showsPart(config, "show_current") ? b2`<div class="current">
                                                 <span style=${current && this.tinted() ? `color: ${this.threshold(current)}` : A}
                                                     >${current ? price(current.total) : "\u2013"}</span
                                                 >
                                                 <small>${site.price_unit}</small>
                                             </div>` : A}
-                                  ${showsPart(config, "show_split") && prices.parts.length > 1 ? b2`<div class="split">
+                                  ${showsSplit(config) && prices.parts.length > 1 ? b2`<div class="split">
                                                 ${prices.parts.map(
       (part, index) => b2`${index ? " \xB7 " : ""}${part.name}
                                                             <b>${current ? price(current.prices[part.id] ?? 0) : "\u2013"}</b>`
     )}
                                             </div>` : A}
                               </div>` : A}
-                    ${this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits)}
+                    ${showsPart(config, "show_chart") ? this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits) : A}
                     ${miss === void 0 ? A : b2`<div class="part line">
                                   <span title=${this.text("card.miss")}>${this.text("card.miss")}</span
                                   ><b>${price(miss)} ${site.price_unit}</b>
@@ -2409,7 +2425,7 @@ var UtilityPriceCard = class extends i4 {
                                   ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
                               </div>` : A}
                     ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1).end, digits) : A}
-                    ${showsPart(config, "show_price_legend") ? this.legend(site, prices, predictions.length > 0, price) : A}
+                    ${showsPart(config, "show_price_legend") && (showsPart(config, "show_chart") || ahead.length) ? this.legend(site, prices, showsPart(config, "show_chart") && predictions.length > 0, price) : A}
                 </div>
             </ha-card>
         `;
@@ -2464,7 +2480,7 @@ var UtilityPriceCard = class extends i4 {
             <div class="frame">
                 <div class="scale" aria-hidden="true">
                     <span class="unit">${site.price_unit}</span>
-                    ${step2 ? ticks.map((tick, index) => b2`<span style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
+                    ${step2 ? ticks.map((tick, index) => b2`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
                 </div>
                 <div
                     class="plot"
@@ -2507,7 +2523,7 @@ var UtilityPriceCard = class extends i4 {
   }
   /** How far a bar's parts reach over and under zero. Unsplit, it is the total alone. */
   stack(prices, slot) {
-    if (!this.splits()) {
+    if (!splitsBars(this.config)) {
       return { up: Math.max(slot.total, 0), down: Math.max(-slot.total, 0) };
     }
     const values = prices.stacked.map((part) => slot.prices[part.id] ?? 0);
@@ -2515,9 +2531,6 @@ var UtilityPriceCard = class extends i4 {
       up: values.reduce((sum, value) => sum + Math.max(value, 0), 0),
       down: values.reduce((sum, value) => sum + Math.max(-value, 0), 0)
     };
-  }
-  splits() {
-    return this.config?.color_by !== "thresholds" || Boolean(this.config.split_thresholds);
   }
   /** A part's colour in a slot's bar. */
   color(prices, slot, part) {
@@ -2547,7 +2560,7 @@ var UtilityPriceCard = class extends i4 {
   }
   bar(prices, slot, x2, width, place) {
     const rect = (low, high, color) => w`<rect x=${x2} width=${width} y=${place(high)} height=${place(low) - place(high)} style="fill: ${color}" />`;
-    if (!this.splits()) {
+    if (!splitsBars(this.config)) {
       const color = this.threshold(slot);
       return [rect(Math.min(slot.total, 0), Math.max(slot.total, 0), color)];
     }
@@ -2592,7 +2605,7 @@ var UtilityPriceCard = class extends i4 {
             ${prices.parts.length > 1 ? prices.parts.map(
       (part) => b2`<span
                                   ><span
-                                      >${this.splits() ? b2`<i class="dot" style="background: ${this.color(prices, slot, part)}"></i>` : A}${part.name}</span
+                                      >${splitsBars(this.config) ? b2`<i class="dot" style="background: ${this.color(prices, slot, part)}"></i>` : A}${part.name}</span
                                   ><span>${price(slot.prices[part.id] ?? 0)}</span></span
                               >`
     ) : A}
@@ -2615,7 +2628,7 @@ var UtilityPriceCard = class extends i4 {
           entries.push({ color: thresholdColor(sorted, threshold.value), name });
         });
       }
-      if (this.splits() && prices.parts.length > 1) {
+      if (splitsBars(this.config) && prices.parts.length > 1) {
         const judged = this.judged(prices);
         const named = this.config.grey_others ? prices.parts.filter((part) => !judged.includes(part)) : prices.parts;
         named.forEach(
@@ -2735,15 +2748,16 @@ var UtilityPriceCard = class extends i4 {
   /** The height the parts need, from the settings alone. The charts count for the least they are held to. */
   minimumHeight() {
     const config = this.config;
-    const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsPart(config, "show_split") ? SPLIT_HEIGHT : 0);
-    const parts = [HEADER_HEIGHT, UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT];
+    const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsSplit(config) ? SPLIT_HEIGHT : 0);
+    const parts = [HEADER_HEIGHT];
+    if (showsPart(config, "show_chart")) parts.push(UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT);
     if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
     if (current) parts.push(current);
     if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
     if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
     if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
-    if (showsPart(config, "show_price_legend")) parts.push(LEGEND_HEIGHT);
-    return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+    if (showsPart(config, "show_price_legend") && showsCharts(config)) parts.push(LEGEND_HEIGHT);
+    return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + HELD_GAP * (parts.length - 1);
   }
   /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
   held() {
@@ -2776,16 +2790,18 @@ var UtilityPriceCard = class extends i4 {
     const heights = parts.map(
       (part) => part.classList.contains("chart") ? UNIT_HEIGHT + AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT) : part.classList.contains("legend") ? part.scrollHeight : part.getBoundingClientRect().height / scale2
     );
-    const needed = heights.reduce((sum, height) => sum + height, 0) + GAP * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
+    const needed = heights.reduce((sum, height) => sum + height, 0) + (this.held() ? HELD_GAP : GAP) * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
     const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
     if (!limit) {
       this.filled = 0;
+      this.topped = spareRoom(card.getBoundingClientRect().height / scale2, needed) >= ROW_PX;
       return;
     }
+    this.topped = false;
     this.filled = filledHeight(needed, this.config ?? {}, limit);
   }
   cardClass() {
-    return this.held() ? "held" : "";
+    return [this.topped ? "topped" : "", this.held() ? "held" : ""].filter(Boolean).join(" ");
   }
   cardStyle() {
     return filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
@@ -2812,11 +2828,16 @@ var UtilityPriceCard = class extends i4 {
                 }
                 /* Held lower than its parts, the card draws its charts lower, and scrolls its legend. */
                 .held .content {
+                    gap: ${HELD_GAP}px;
                     flex: 1 1 auto;
                     min-height: 0;
                 }
                 .part {
                     flex: none;
+                }
+                /* A chart takes the spare room. Without one it is spread between the parts. */
+                ha-card:not(.topped) .content:not(:has(.chart)) {
+                    justify-content: space-between;
                 }
                 .header {
                     display: flex;
@@ -2978,6 +2999,15 @@ var UtilityPriceCard = class extends i4 {
                     line-height: 14px;
                     color: var(--secondary-text-color);
                     white-space: nowrap;
+                }
+                /* A low chart has no room for every step's number. */
+                .scale {
+                    container-type: size;
+                }
+                @container (max-height: 56px) {
+                    .scale .minor {
+                        display: none;
+                    }
                 }
                 .scale span {
                     position: absolute;
@@ -3187,6 +3217,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], UtilityPriceCard.prototype, "filled", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "topped", 2);
 var px = (value) => Number.parseFloat(value) || 0;
 if (!customElements.get("utility-price-card")) {
   const registry = window;

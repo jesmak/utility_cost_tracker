@@ -196,6 +196,24 @@ describe("the price card", () => {
         expect(all(card, ".tip")).toHaveLength(0);
     });
 
+    it("leaves the chart out, and the legend with the last chart", async () => {
+        const predicted = await show({ show_chart: false });
+        expect(all(predicted, ".known")).toHaveLength(0);
+        expect(all(predicted, ".ahead")).toHaveLength(1);
+        expect(text(predicted, ".legend")).not.toContain("Predicted");
+        expect(all(await show({ show_chart: false, show_prediction: false }), ".chart, .legend")).toHaveLength(0);
+        // Without a prediction to draw, too.
+        expect(all(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".chart, .legend")).toHaveLength(0);
+    });
+
+    it("splits the current price only as the bars are", async () => {
+        const thresholds = [{ value: 0, color: "green" }];
+        const whole = { color_by: "thresholds", thresholds };
+        expect(all(await show(whole), ".split")).toHaveLength(0);
+        expect(all(await show({ ...whole, split_thresholds: true }), ".split")).toHaveLength(1);
+        expect(all(await show({ ...whole, show_chart: false, show_prediction: false }), ".split")).toHaveLength(1);
+    });
+
     it("says nothing of a prediction for a bar from before the first one", async () => {
         const card = await show({}, () => ({ ...rows(), predicted: rows().predicted.slice(15) }));
         const plot = card.renderRoot.querySelector<HTMLElement>(".known .plot")!;
@@ -230,6 +248,8 @@ describe("the price card", () => {
         expect(await names({})).toHaveLength(3);
         expect(await names({ scope: "changing" })).toHaveLength(3);
         expect(await names({ scope: "changing", show_toggle: false })).toEqual([]);
+        expect(await names({ split_thresholds: false })).toEqual(["split_thresholds"]);
+        expect(await names({ show_chart: false, show_prediction: false })).toEqual(["show_split"]);
     });
 
     it("says when the site has no prices, and refuses settings it can't use", async () => {

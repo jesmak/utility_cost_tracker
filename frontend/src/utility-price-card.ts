@@ -14,7 +14,7 @@ import { browserLanguage, translate } from "./localize/localize";
 import { hourOf, periodStart, shift } from "./periods";
 import { plotStyles, scaleWidth } from "./plot";
 import "./price-editor";
-import { COLOR_BY, DEFAULT_HOURS_PAST, SCOPES, showsPart } from "./price-types";
+import { COLOR_BY, DEFAULT_HOURS_PAST, SCOPES, showsCharts, showsPart, showsSplit, splitsBars } from "./price-types";
 import type { Scope, UtilityPriceCardConfig } from "./price-types";
 import {
     DAY_MS,
@@ -35,7 +35,7 @@ import {
     within,
 } from "./prices";
 import type { Part, Prediction, PriceRows, Prices, Slot } from "./prices";
-import { drawnScale, fillLimit, filledHeight, filledStyle, validRowStep } from "./rows";
+import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
 import { decimals, niceUp } from "./scale";
 import type { Site } from "./types";
 
@@ -46,6 +46,8 @@ const TICK_MS = 60_000;
 
 const PADDING = 16;
 const GAP = 12;
+/** The gap between the parts of a card held to a height. */
+const HELD_GAP = 8;
 // Each part's height, which the texts kept to one line make the same at every width.
 const HEADER_HEIGHT = 24;
 const TOGGLE_HEIGHT = 28;
@@ -54,9 +56,9 @@ const SPLIT_HEIGHT = 18;
 const AXIS_HEIGHT = 18;
 const UNIT_HEIGHT = 14;
 const KNOWN_HEIGHT = 150;
-const KNOWN_LEAST = 76;
+const KNOWN_LEAST = 40;
 const AHEAD_HEIGHT = 90;
-const AHEAD_LEAST = 52;
+const AHEAD_LEAST = 36;
 const LABEL_HEIGHT = 18;
 const TILES_HEIGHT = 60;
 const LEGEND_HEIGHT = 20;
@@ -79,6 +81,8 @@ export class UtilityPriceCard extends LitElement {
     /** What the toggle is set to, until the page is loaded again. */
     @state() private picked?: Scope;
     @state() private filled = 0;
+    /** Held to a height that leaves a row or more over the parts, which then stay at the top. */
+    @state() private topped = false;
 
     private timer?: number;
     private frame?: number;
@@ -280,7 +284,7 @@ export class UtilityPriceCard extends LitElement {
                             : nothing
                     }
                     ${
-                        showsPart(config, "show_current") || (showsPart(config, "show_split") && prices.parts.length > 1)
+                        showsPart(config, "show_current") || (showsSplit(config) && prices.parts.length > 1)
                             ? html`<div class="part now">
                                   ${
                                       showsPart(config, "show_current")
@@ -293,7 +297,7 @@ export class UtilityPriceCard extends LitElement {
                                           : nothing
                                   }
                                   ${
-                                      showsPart(config, "show_split") && prices.parts.length > 1
+                                      showsSplit(config) && prices.parts.length > 1
                                           ? html`<div class="split">
                                                 ${prices.parts.map(
                                                     (part, index) =>
@@ -306,7 +310,11 @@ export class UtilityPriceCard extends LitElement {
                               </div>`
                             : nothing
                     }
-                    ${this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits)}
+                    ${
+                        showsPart(config, "show_chart")
+                            ? this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits)
+                            : nothing
+                    }
                     ${
                         miss === undefined
                             ? nothing
@@ -325,7 +333,11 @@ export class UtilityPriceCard extends LitElement {
                             : nothing
                     }
                     ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1)!.end, digits) : nothing}
-                    ${showsPart(config, "show_price_legend") ? this.legend(site, prices, predictions.length > 0, price) : nothing}
+                    ${
+                        showsPart(config, "show_price_legend") && (showsPart(config, "show_chart") || ahead.length)
+                            ? this.legend(site, prices, showsPart(config, "show_chart") && predictions.length > 0, price)
+                            : nothing
+                    }
                 </div>
             </ha-card>
         `;
@@ -399,7 +411,7 @@ export class UtilityPriceCard extends LitElement {
             <div class="frame">
                 <div class="scale" aria-hidden="true">
                     <span class="unit">${site.price_unit}</span>
-                    ${step ? ticks.map((tick, index) => html`<span style="top: ${place(tick * step)}%">${numbers[index]}</span>`) : nothing}
+                    ${step ? ticks.map((tick, index) => html`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step)}%">${numbers[index]}</span>`) : nothing}
                 </div>
                 <div
                     class="plot"
@@ -454,7 +466,7 @@ export class UtilityPriceCard extends LitElement {
 
     /** How far a bar's parts reach over and under zero. Unsplit, it is the total alone. */
     private stack(prices: Prices, slot: Slot): { up: number; down: number } {
-        if (!this.splits()) {
+        if (!splitsBars(this.config)) {
             return { up: Math.max(slot.total, 0), down: Math.max(-slot.total, 0) };
         }
         const values = prices.stacked.map((part) => slot.prices[part.id] ?? 0);
@@ -462,10 +474,6 @@ export class UtilityPriceCard extends LitElement {
             up: values.reduce((sum, value) => sum + Math.max(value, 0), 0),
             down: values.reduce((sum, value) => sum + Math.max(-value, 0), 0),
         };
-    }
-
-    private splits(): boolean {
-        return this.config?.color_by !== "thresholds" || Boolean(this.config.split_thresholds);
     }
 
     /** A part's colour in a slot's bar. */
@@ -501,7 +509,7 @@ export class UtilityPriceCard extends LitElement {
     private bar(prices: Prices, slot: Slot, x: number, width: number, place: (value: number) => number): SVGTemplateResult[] {
         const rect = (low: number, high: number, color: string) =>
             svg`<rect x=${x} width=${width} y=${place(high)} height=${place(low) - place(high)} style="fill: ${color}" />`;
-        if (!this.splits()) {
+        if (!splitsBars(this.config)) {
             const color = this.threshold(slot);
             return [rect(Math.min(slot.total, 0), Math.max(slot.total, 0), color)];
         }
@@ -568,7 +576,7 @@ export class UtilityPriceCard extends LitElement {
                               html`<span
                                   ><span
                                       >${
-                                          this.splits()
+                                          splitsBars(this.config)
                                               ? html`<i class="dot" style="background: ${this.color(prices, slot, part)}"></i>`
                                               : nothing
                                       }${part.name}</span
@@ -607,7 +615,7 @@ export class UtilityPriceCard extends LitElement {
                     entries.push({ color: thresholdColor(sorted, threshold.value), name });
                 });
             }
-            if (this.splits() && prices.parts.length > 1) {
+            if (splitsBars(this.config) && prices.parts.length > 1) {
                 // Grey ones are as in the bars, and the part judged goes without, as the thresholds' colours are its own.
                 const judged = this.judged(prices);
                 const named = this.config.grey_others ? prices.parts.filter((part) => !judged.includes(part)) : prices.parts;
@@ -746,15 +754,16 @@ export class UtilityPriceCard extends LitElement {
     /** The height the parts need, from the settings alone. The charts count for the least they are held to. */
     private minimumHeight(): number {
         const config = this.config;
-        const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsPart(config, "show_split") ? SPLIT_HEIGHT : 0);
-        const parts = [HEADER_HEIGHT, UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT];
+        const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsSplit(config) ? SPLIT_HEIGHT : 0);
+        const parts = [HEADER_HEIGHT];
+        if (showsPart(config, "show_chart")) parts.push(UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT);
         if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
         if (current) parts.push(current);
         if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
         if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
         if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
-        if (showsPart(config, "show_price_legend")) parts.push(LEGEND_HEIGHT);
-        return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+        if (showsPart(config, "show_price_legend") && showsCharts(config)) parts.push(LEGEND_HEIGHT);
+        return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + HELD_GAP * (parts.length - 1);
     }
 
     /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
@@ -799,20 +808,22 @@ export class UtilityPriceCard extends LitElement {
         );
         const needed =
             heights.reduce((sum, height) => sum + height, 0) +
-            GAP * (parts.length - 1) +
+            (this.held() ? HELD_GAP : GAP) * (parts.length - 1) +
             2 * PADDING +
             px(style.borderTopWidth) +
             px(style.borderBottomWidth);
         const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
         if (!limit) {
             this.filled = 0;
+            this.topped = spareRoom(card.getBoundingClientRect().height / scale, needed) >= ROW_PX;
             return;
         }
+        this.topped = false;
         this.filled = filledHeight(needed, this.config ?? {}, limit);
     }
 
     private cardClass(): string {
-        return this.held() ? "held" : "";
+        return [this.topped ? "topped" : "", this.held() ? "held" : ""].filter(Boolean).join(" ");
     }
 
     private cardStyle(): string {
@@ -841,11 +852,16 @@ export class UtilityPriceCard extends LitElement {
                 }
                 /* Held lower than its parts, the card draws its charts lower, and scrolls its legend. */
                 .held .content {
+                    gap: ${HELD_GAP}px;
                     flex: 1 1 auto;
                     min-height: 0;
                 }
                 .part {
                     flex: none;
+                }
+                /* A chart takes the spare room. Without one it is spread between the parts. */
+                ha-card:not(.topped) .content:not(:has(.chart)) {
+                    justify-content: space-between;
                 }
                 .header {
                     display: flex;
@@ -1007,6 +1023,15 @@ export class UtilityPriceCard extends LitElement {
                     line-height: 14px;
                     color: var(--secondary-text-color);
                     white-space: nowrap;
+                }
+                /* A low chart has no room for every step's number. */
+                .scale {
+                    container-type: size;
+                }
+                @container (max-height: 56px) {
+                    .scale .minor {
+                        display: none;
+                    }
                 }
                 .scale span {
                     position: absolute;
