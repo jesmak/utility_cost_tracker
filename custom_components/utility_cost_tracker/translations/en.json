@@ -140,6 +140,7 @@
             "addend": "Addition",
             "taxed": "Taxed",
             "includes_tax": "Price includes tax",
+            "prediction_entity": "Price prediction sensor",
             "timing": "When it applies",
             "consumption_entity": "Separate meter",
             "factor": "Conversion factor"
@@ -149,6 +150,7 @@
             "addend": "Added after the multiplier. Otherwise leave it at 0.",
             "taxed": "The cost element's tax rate is added to this.",
             "includes_tax": "Turn this on if the sensor's price, and the addition, already include tax.",
+            "prediction_entity": "A sensor that lists predicted prices further ahead than the known ones.",
             "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do, such as night transfer next to a day price.",
             "consumption_entity": "Leave it empty to use the site's meter. Pick a sub-meter, such as a car charger's, to price only what it measures.",
             "factor": "The consumption is multiplied by this before pricing. Otherwise leave it at 1."
@@ -169,6 +171,18 @@
             "price": "In your currency, also when prices are typed in hundredths. Use a negative amount for a credit.",
             "taxed": "The cost element's tax rate is added to this.",
             "includes_tax": "Turn this on if you're typing the amount with tax, the way your contract or bill shows it."
+          }
+        },
+        "prediction": {
+          "title": "Price prediction",
+          "description": "How the prediction sensor gives its prices.",
+          "data": {
+            "prediction_multiplier": "Prediction multiplier",
+            "prediction_includes_tax": "Prediction includes tax"
+          },
+          "data_description": {
+            "prediction_multiplier": "For when the price has to be converted, such as from euros to cents. If it doesn't, leave it at 1.",
+            "prediction_includes_tax": "Select this if the predicted price already includes the tax."
           }
         },
         "window": {
@@ -199,12 +213,14 @@
             "fee_period": "Charged every",
             "taxed": "Taxed",
             "includes_tax": "Price includes tax",
+            "prediction_entity": "Price prediction sensor",
             "timing": "When it applies",
             "consumption_entity": "Separate meter",
             "factor": "Conversion factor"
           },
           "data_description": {
             "includes_tax": "Turn this on if you're typing the price with tax, the way your contract or bill shows it.",
+            "prediction_entity": "A sensor that lists predicted prices further ahead than the known ones.",
             "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do.",
             "consumption_entity": "Leave it empty to use the site's meter."
           }

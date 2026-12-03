@@ -85,6 +85,9 @@ class Item:
     price_entity: str | None = None
     multiplier: float = 1.0
     addend: float = 0.0
+    prediction_entity: str | None = None
+    prediction_multiplier: float = 1.0
+    prediction_includes_tax: bool = False
     taxed: bool = True
     includes_tax: bool = False
     timing: str = TIME_ALWAYS

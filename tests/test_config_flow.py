@@ -118,6 +118,47 @@ async def test_a_sensor_item_that_includes_the_tax(hass: HomeAssistant, entry: M
     }
 
 
+async def test_a_predictions_settings_are_asked_once_its_sensor_is_chosen(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    fields = {
+        "name": "Spot",
+        "element": "energy",
+        "price_entity": SPOT,
+        "multiplier": 100,
+        "addend": 0,
+        "taxed": True,
+        "includes_tax": False,
+        "factor": 1,
+    }
+    predicted = {**fields, "timing": "window", "prediction_entity": "sensor.spot_prediction"}
+    prediction = {"prediction_multiplier": 2, "prediction_includes_tax": True}
+    window = {"start": "06:00:00", "end": "22:00:00"}
+    result = await entry.start_subentry_reconfigure_flow(hass, "spot")
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], predicted)
+    assert result["step_id"] == "prediction"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], prediction)
+    assert result["step_id"] == "window"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], window)
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    saved = entry.subentries["spot"].data
+    assert saved["prediction_entity"] == "sensor.spot_prediction"
+    assert {key: saved[key] for key in prediction} == prediction
+
+    # They are what the step starts from the next time.
+    result = await entry.start_subentry_reconfigure_flow(hass, "spot")
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], predicted)
+    assert {str(key): key.default() for key in result["data_schema"].schema} == prediction
+    hass.config_entries.subentries.async_abort(result["flow_id"])
+
+    # Emptying the sensor leaves nothing of it behind.
+    result = await entry.start_subentry_reconfigure_flow(hass, "spot")
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {**fields, "timing": "always"})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert not [key for key in entry.subentries["spot"].data if key.startswith("prediction")]
+
+
 async def test_an_item_in_a_time_window(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     result = await start_item(hass, entry, "constant")

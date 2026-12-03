@@ -17,7 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.utility_cost_tracker.const import DOMAIN
-from custom_components.utility_cost_tracker.forecast import TODAY, TOMORROW, Slot, forecast, slots_of
+from custom_components.utility_cost_tracker.forecast import TODAY, TOMORROW, Slot, forecast, known_prices, slots_of
 from custom_components.utility_cost_tracker.tariff import (
     KIND_CONSTANT,
     KIND_SENSOR,
@@ -59,6 +59,11 @@ SITE = Site(
         Item("night", "transfer", KIND_CONSTANT, price=2.0, timing=TIME_OTHER),
     ),
 )
+
+
+def coming(ledger: Ledger, spot: dict[str, list[Slot]], scale: float, today: date) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    keys = [element.element_id for element in ledger.site.elements] + ["total"]
+    return forecast(known_prices(ledger, spot, scale, TZ), keys, today)
 
 
 def energy(spot: float) -> float:
@@ -109,7 +114,7 @@ def test_attributes_with_no_forecast(attributes: dict[str, Any]) -> None:
 
 def test_the_coming_slots_priced_with_the_sites_items() -> None:
     spot = {SPOT: quarters(at(2026, 12, 2, 21, 30), [0.10, 0.20, 0.30, 0.40, 0.50, 0.60])}
-    result = forecast(Ledger(SITE), spot, at(2026, 12, 2, 21, 50), 100, date(2026, 12, 2))
+    result = coming(Ledger(SITE), spot, 100, date(2026, 12, 2))
 
     # All of today is in, the slots that have ended too.
     times = [slot["time"] for slot in result["total"][TODAY]]
@@ -127,20 +132,20 @@ def test_the_coming_slots_priced_with_the_sites_items() -> None:
 def test_a_source_in_another_zone_is_priced_by_local_time() -> None:
     # 06:00 in Oslo is 07:00 in Helsinki, when the day transfer starts.
     spot = {SPOT: quarters(at(2026, 12, 3, 5, 45, tz=CET), [0.1, 0.1])}
-    result = forecast(Ledger(SITE), spot, at(2026, 12, 2, 23), 100, date(2026, 12, 2))
+    result = coming(Ledger(SITE), spot, 100, date(2026, 12, 2))
     assert [slot["time"] for slot in result["transfer"][TOMORROW]] == [at(2026, 12, 3, 6, 45).isoformat(), at(2026, 12, 3, 7).isoformat()]
     assert [slot["price"] for slot in result["transfer"][TOMORROW]] == pytest.approx([2.0 * 1.255, 4.0 * 1.255])
 
 
 def test_the_days_split_at_local_midnight_and_the_forecast_ends_with_the_spot_price() -> None:
     spot = {SPOT: quarters(at(2026, 12, 2, 23, 30), [0.1] * 4)}
-    result = forecast(Ledger(SITE), spot, at(2026, 12, 2, 23, 30), 100, date(2026, 12, 2))
+    result = coming(Ledger(SITE), spot, 100, date(2026, 12, 2))
     assert len(result["total"][TODAY]) == 2
     assert len(result["total"][TOMORROW]) == 2
 
 
 def test_no_forecast_without_a_sensors_forecast() -> None:
-    result = forecast(Ledger(SITE), {}, at(2026, 12, 2, 12), 100, date(2026, 12, 2))
+    result = coming(Ledger(SITE), {}, 100, date(2026, 12, 2))
     assert result["total"] == {TODAY: [], TOMORROW: []}
 
 
@@ -154,7 +159,7 @@ def test_a_forecast_ends_where_any_price_sensors_does() -> None:
     )
     start = at(2026, 12, 2, 12)
     spot = {SPOT: quarters(start, [1, 1, 1]), other: quarters(start, [2])}
-    result = forecast(Ledger(site), spot, start, 1, date(2026, 12, 2))
+    result = coming(Ledger(site), spot, 1, date(2026, 12, 2))
     assert [slot["price"] for slot in result["total"][TODAY]] == [3]
 
 
@@ -168,14 +173,14 @@ def test_a_price_sensor_without_the_past_hours_doesnt_end_the_forecast() -> None
     )
     start = at(2026, 12, 2, 12)
     spot = {SPOT: quarters(start, [1, 1]), other: quarters(start + timedelta(minutes=15), [2])}
-    result = forecast(Ledger(site), spot, start, 1, date(2026, 12, 2))
+    result = coming(Ledger(site), spot, 1, date(2026, 12, 2))
     assert [slot["time"] for slot in result["total"][TODAY]] == [(start + timedelta(minutes=15)).isoformat()]
 
 
 def test_the_forecast_leaves_the_last_known_sensor_price_alone() -> None:
     ledger = Ledger(SITE)
     assert ledger.current_prices(at(2026, 12, 2, 12), lambda item: 0.1)["energy"] == pytest.approx(energy(0.1) / 100)
-    forecast(ledger, {SPOT: quarters(at(2026, 12, 2, 12), [0.9])}, at(2026, 12, 2, 12), 100, date(2026, 12, 2))
+    coming(ledger, {SPOT: quarters(at(2026, 12, 2, 12), [0.9])}, 100, date(2026, 12, 2))
     # While the sensor has no price, the last one it gave is still the one counted.
     assert ledger.current_prices(at(2026, 12, 2, 12), lambda item: None)["energy"] == pytest.approx(energy(0.1) / 100)
 

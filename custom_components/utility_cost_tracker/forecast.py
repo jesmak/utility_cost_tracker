@@ -7,9 +7,9 @@ shape, `prices_today` and `prices_tomorrow`, so whatever reads one of them reads
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, tzinfo
 from typing import Any
 
 from .tariff import KIND_SENSOR, Item, Ledger
@@ -17,9 +17,10 @@ from .tariff import KIND_SENSOR, Item, Ledger
 # A pair of lists, today's and tomorrow's, or one list for both.
 PAIRS = (("prices_today", "prices_tomorrow"), ("raw_today", "raw_tomorrow"), ("today_interval_prices", "tomorrow_interval_prices"))
 SINGLES = ("prices", "data", "forecast")
-START_KEYS = ("time", "start", "hour", "start_time", "datetime")
+START_KEYS = ("time", "start", "hour", "start_time", "datetime", "timestamp")
 PRICE_KEYS = ("price", "value", "price_ct_per_kwh", "electricity_price")
 
+TOTAL = "total"
 TODAY = "prices_today"
 TOMORROW = "prices_tomorrow"
 
@@ -29,6 +30,15 @@ class Slot:
     start: datetime
     end: datetime
     price: float
+
+
+@dataclass(frozen=True)
+class PricedSlot:
+    """A slot's price with tax, per element and in total, in the unit the site's prices are typed in."""
+
+    start: datetime
+    end: datetime
+    prices: dict[str, float]
 
 
 def _moment(value: Any) -> datetime | None:
@@ -93,41 +103,76 @@ def _price_at(slots: list[Slot], moment: datetime) -> float | None:
     return next((slot.price for slot in slots if slot.start <= moment < slot.end), None)
 
 
-def forecast(
-    ledger: Ledger, spot: Mapping[str, list[Slot]], now: datetime, scale: float, today: date
-) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    """Each element's price and the total, all of today's and tomorrow's, in the unit the site's prices are typed in
-    (scale 100 for hundredths).
-
-    The slots are those of the first sensor-priced item's forecast, and each is priced as it stands at its start, so a
-    time window that begins inside a slot shows from the next one. A slot is left out where any sensor has no price, as
-    a price that isn't known can't be added up. A site with no sensor-priced item has no forecast, as its prices change
-    only with its time windows.
-    """
-    sensor_items = [item for item in ledger.site.items if item.kind == KIND_SENSOR and item.price_entity]
-    keys = [element.element_id for element in ledger.site.elements] + ["total"]
-    result: dict[str, dict[str, list[dict[str, Any]]]] = {key: {TODAY: [], TOMORROW: []} for key in keys}
-    if not sensor_items or any(not spot.get(item.price_entity or "") for item in sensor_items):
-        return result
-    midnight = datetime.combine(today, time(), now.tzinfo)
-    tomorrow = date.fromordinal(today.toordinal() + 1)
-    for slot in spot[sensor_items[0].price_entity or ""]:
-        if slot.end <= midnight:
-            continue
+def _priced(
+    ledger: Ledger, slots: list[Slot], entered: Callable[[Item, datetime], float | None], scale: float, zone: tzinfo | None
+) -> list[PricedSlot]:
+    """The slots with the site's items priced in, each as it stands at its start, so a time window that begins inside a
+    slot shows from the next one. A slot is left out where any price isn't known, as it can't be added up."""
+    priced: list[PricedSlot] = []
+    for slot in slots:
         # A source may give its times in another zone (Nord Pool's are in CET), and time windows are local.
-        start = slot.start.astimezone(now.tzinfo)
+        start = slot.start.astimezone(zone)
+        prices = ledger.prices_at(start, lambda item, moment=start: entered(item, moment))  # type: ignore[misc]
+        known = {key: round(price * scale, 5) for key, price in prices.items() if price is not None}
+        if len(known) == len(prices):
+            priced.append(PricedSlot(start, slot.end.astimezone(zone), known))
+    return priced
 
-        def entered(item: Item, moment: datetime = start) -> float | None:
-            if item.kind != KIND_SENSOR:
-                return item.entered_price(None)
-            return item.entered_price(_price_at(spot[item.price_entity or ""], moment))
 
-        prices = ledger.prices_at(start, entered)
-        if any(prices[key] is None for key in keys):
+def _sensor_items(ledger: Ledger) -> list[Item]:
+    return [item for item in ledger.site.items if item.kind == KIND_SENSOR and item.price_entity]
+
+
+def known_prices(ledger: Ledger, spot: Mapping[str, list[Slot]], scale: float, zone: tzinfo | None) -> list[PricedSlot]:
+    """Every slot of the first sensor-priced item's forecast, priced (scale 100 for hundredths). A site with no
+    sensor-priced item has none, as its prices change only with its time windows."""
+    items = _sensor_items(ledger)
+    if not items or any(not spot.get(item.price_entity or "") for item in items):
+        return []
+
+    def entered(item: Item, moment: datetime) -> float | None:
+        if item.kind != KIND_SENSOR:
+            return item.entered_price(None)
+        return item.entered_price(_price_at(spot[item.price_entity or ""], moment))
+
+    return _priced(ledger, spot[items[0].price_entity or ""], entered, scale, zone)
+
+
+def predicted_prices(
+    ledger: Ledger, predictions: Mapping[str, list[Slot]], after: datetime, scale: float, zone: tzinfo | None
+) -> list[PricedSlot]:
+    """The slots predicted from a moment on, priced. An item's prediction is turned into what its price would be as
+    entered, so the addition and the tax are the item's own."""
+    items = [item for item in _sensor_items(ledger) if predictions.get(item.prediction_entity or "")]
+    if not items:
+        return []
+
+    def entered(item: Item, moment: datetime) -> float | None:
+        if item.kind != KIND_SENSOR:
+            return item.entered_price(None)
+        predicted = _price_at(predictions.get(item.prediction_entity or "", []), moment)
+        if predicted is None:
+            return None
+        price = predicted * item.prediction_multiplier
+        if item.prediction_includes_tax != item.includes_tax:
+            tax = 1 + ledger.site.tax_rate(item)
+            price = price / tax if item.prediction_includes_tax else price * tax
+        return price + item.addend
+
+    slots = [slot for slot in predictions[items[0].prediction_entity or ""] if slot.start >= after]
+    return _priced(ledger, slots, entered, scale, zone)
+
+
+def forecast(slots: list[PricedSlot], keys: list[str], today: date) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Each element's price and the total, all of today's and tomorrow's, in the attributes' shape."""
+    result: dict[str, dict[str, list[dict[str, Any]]]] = {key: {TODAY: [], TOMORROW: []} for key in keys}
+    tomorrow = date.fromordinal(today.toordinal() + 1)
+    for slot in slots:
+        day = slot.start.date()
+        # Today's first slot may have started before midnight.
+        if slot.end <= datetime.combine(today, time(), slot.start.tzinfo) or day > tomorrow:
             continue
-        bucket = TODAY if start.date() <= today else TOMORROW if start.date() == tomorrow else None
-        if bucket is None:
-            break
+        bucket = TOMORROW if day == tomorrow else TODAY
         for key in keys:
-            result[key][bucket].append({"time": start.isoformat(), "price": round((prices[key] or 0.0) * scale, 5)})
+            result[key][bucket].append({"time": slot.start.isoformat(), "price": slot.prices[key]})
     return result

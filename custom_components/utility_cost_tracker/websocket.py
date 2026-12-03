@@ -1,4 +1,5 @@
-"""The websocket command the card reads a site with: its structure and what each followed period has counted so far."""
+"""The websocket commands the cards read a site with: its structure and what each followed period has counted so far,
+and its prices by slot."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .const import CONF_UTILITY, DOMAIN
+from .forecast import PricedSlot
 from .history import CONSUMPTION, COST, TAX, async_removed, statistic_id
 from .tariff import KIND_FIXED_FEE
 
@@ -17,6 +19,7 @@ from .tariff import KIND_FIXED_FEE
 @callback
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_site)
+    websocket_api.async_register_command(hass, ws_prices)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/site", vol.Required("entry_id"): str})
@@ -91,5 +94,29 @@ async def ws_site(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
             },
             "consumed": ledger.consumed,
             "prices": tracker.shown_prices(),
+        },
+    )
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/prices", vol.Required("entry_id"): str})
+@callback
+def ws_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The site's prices by slot: those known, past ones included, those predicted ahead, and what was predicted."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+        return
+    tracker = entry.runtime_data
+
+    def rows(slots: list[PricedSlot]) -> list[list[Any]]:
+        return [[slot.start.isoformat(), slot.end.isoformat(), slot.prices] for slot in slots]
+
+    connection.send_result(
+        msg["id"],
+        {
+            "known": rows(tracker.prices.slots()),
+            "ahead": rows(tracker.predicted()),
+            # The total predicted for each slot, as last seen before its price came out.
+            "predicted": tracker.prices.predictions(),
         },
     )

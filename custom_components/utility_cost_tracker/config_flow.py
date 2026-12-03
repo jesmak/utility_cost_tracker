@@ -44,6 +44,9 @@ from .const import (
     CONF_MONTHS,
     CONF_MULTIPLIER,
     CONF_PERIODS,
+    CONF_PREDICTION_ENTITY,
+    CONF_PREDICTION_INCLUDES_TAX,
+    CONF_PREDICTION_MULTIPLIER,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
     CONF_PRICE_UNIT,
@@ -181,7 +184,7 @@ class ElementSubentryFlow(ConfigSubentryFlow):
 
 
 class ItemSubentryFlow(ConfigSubentryFlow):
-    """An item: its kind first, then its own fields, then its time window when it has one."""
+    """An item: its kind first, then its own fields, then its prediction's and its time window when it has one."""
 
     def __init__(self) -> None:
         self._name = ""
@@ -204,6 +207,22 @@ class ItemSubentryFlow(ConfigSubentryFlow):
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
         return await self._kind_step("reconfigure", subentry.data[CONF_KIND], user_input, {CONF_NAME: subentry.title, **subentry.data})
+
+    async def async_step_prediction(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if user_input is not None:
+            self._item.update(user_input)
+            return await self._window_or_finish()
+        defaults = self._get_reconfigure_subentry().data if self.source == "reconfigure" else {}
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PREDICTION_MULTIPLIER, default=defaults.get(CONF_PREDICTION_MULTIPLIER, 1)): DECIMAL,
+                vol.Required(CONF_PREDICTION_INCLUDES_TAX, default=defaults.get(CONF_PREDICTION_INCLUDES_TAX, False)): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="prediction", data_schema=schema)
+
+    async def _window_or_finish(self) -> SubentryFlowResult:
+        return await self.async_step_window() if self._item.get(CONF_TIMING) == TIME_WINDOW else self._finish()
 
     async def async_step_window(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if user_input is not None:
@@ -240,9 +259,9 @@ class ItemSubentryFlow(ConfigSubentryFlow):
                 values = dict(user_input)
                 self._name = values.pop(CONF_NAME)
                 self._item = {CONF_KIND: kind, **values}
-                if values.get(CONF_TIMING) == TIME_WINDOW:
-                    return await self.async_step_window()
-                return self._finish()
+                if values.get(CONF_PREDICTION_ENTITY):
+                    return await self.async_step_prediction()
+                return await self._window_or_finish()
         return self.async_show_form(step_id=step_id, data_schema=self._schema(kind, user_input or defaults), errors=errors)
 
     def _finish(self) -> SubentryFlowResult:
@@ -277,6 +296,10 @@ class ItemSubentryFlow(ConfigSubentryFlow):
             fields[vol.Required(CONF_FEE_PERIOD, default=defaults.get(CONF_FEE_PERIOD, "month"))] = choice(FEE_PERIODS, "fee_period")
         fields[vol.Required(CONF_TAXED, default=defaults.get(CONF_TAXED, True))] = BooleanSelector()
         fields[vol.Required(CONF_INCLUDES_TAX, default=defaults.get(CONF_INCLUDES_TAX, False))] = BooleanSelector()
+        if kind == KIND_SENSOR:
+            # A suggested value rather than a default, so the field can be emptied.
+            prediction = defaults.get(CONF_PREDICTION_ENTITY)
+            fields[vol.Optional(CONF_PREDICTION_ENTITY, description={"suggested_value": prediction})] = SENSOR
         if kind != KIND_FIXED_FEE:
             timings = [TIME_ALWAYS, TIME_WINDOW, TIME_OTHER]
             fields[vol.Required(CONF_TIMING, default=defaults.get(CONF_TIMING, TIME_ALWAYS))] = choice(timings, "timing", dropdown=False)

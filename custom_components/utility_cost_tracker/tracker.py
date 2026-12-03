@@ -31,6 +31,9 @@ from .const import (
     CONF_MONTHS,
     CONF_MULTIPLIER,
     CONF_PERIODS,
+    CONF_PREDICTION_ENTITY,
+    CONF_PREDICTION_INCLUDES_TAX,
+    CONF_PREDICTION_MULTIPLIER,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
     CONF_PRICE_UNIT,
@@ -47,8 +50,9 @@ from .const import (
     SUBENTRY_ELEMENT,
     SUBENTRY_ITEM,
 )
-from .forecast import Slot, forecast, slots_of, slots_of_entries
+from .forecast import PricedSlot, Slot, forecast, known_prices, predicted_prices, slots_of, slots_of_entries
 from .history import async_write
+from .prices import PriceHistory
 from .tariff import PERIODS, TIME_ALWAYS, Element, Item, Ledger, Site, Window
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,6 +105,9 @@ def site_of(entry: ConfigEntry) -> Site:
             price_entity=subentry.data.get(CONF_PRICE_ENTITY),
             multiplier=float(subentry.data.get(CONF_MULTIPLIER, 1)),
             addend=float(subentry.data.get(CONF_ADDEND, 0)),
+            prediction_entity=subentry.data.get(CONF_PREDICTION_ENTITY) or None,
+            prediction_multiplier=float(subentry.data.get(CONF_PREDICTION_MULTIPLIER, 1)),
+            prediction_includes_tax=bool(subentry.data.get(CONF_PREDICTION_INCLUDES_TAX, False)),
             taxed=bool(subentry.data.get(CONF_TAXED, True)),
             includes_tax=bool(subentry.data.get(CONF_INCLUDES_TAX, False)),
             timing=subentry.data.get(CONF_TIMING, TIME_ALWAYS),
@@ -132,6 +139,8 @@ class Tracker:
         self.entry = entry
         self.ledger = Ledger(site_of(entry))
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self.prices = PriceHistory()
+        self._prices_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.prices")
         self._listeners: list[Callable[[], None]] = []
         self._clock_listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[CALLBACK_TYPE] = []
@@ -139,6 +148,7 @@ class Tracker:
         self.removed: list[dict[str, str]] | None = None
         # Each price sensor's forecast, kept through a failed fetch, as the prices it has are still right.
         self.spot: dict[str, list[Slot]] = {}
+        self._predictions: dict[str, list[Slot]] = {}
         self._refreshing = False
         # A change that came while a read was under way, so another read follows it.
         self._stale = False
@@ -153,6 +163,8 @@ class Tracker:
         stored = await self._store.async_load()
         if stored:
             self.ledger.load(stored, (item.item_id for item in self.site.items))
+        if prices_stored := await self._prices_store.async_load():
+            self.prices.load(prices_stored)
         self.ledger.roll(dt_util.now())
         for source in self.site.sources():
             value = number(self.hass.states.get(source))
@@ -161,6 +173,7 @@ class Tracker:
         self._changed()
         prices = {item.price_entity for item in self.site.items if item.price_entity}
         self._forecast_sources = prices | {available for entity_id in prices if (available := self._nordpool_available(entity_id))}
+        self._forecast_sources |= self._prediction_entities()
         watched = self.site.sources() | self._forecast_sources
         if watched:
             self._unsubscribe.append(async_track_state_change_event(self.hass, sorted(watched), self._state_changed))
@@ -173,9 +186,14 @@ class Tracker:
             unsubscribe()
         self._unsubscribe.clear()
         await self._store.async_save(self.ledger.dump())
+        await self._prices_store.async_save(self.prices.dump())
 
     async def async_remove(self) -> None:
         await self._store.async_remove()
+        await self._prices_store.async_remove()
+
+    def _prediction_entities(self) -> set[str]:
+        return {item.prediction_entity for item in self.site.items if item.prediction_entity}
 
     def sensor_price(self, item: Item) -> float | None:
         return number(self.hass.states.get(item.price_entity)) if item.price_entity else None
@@ -193,7 +211,28 @@ class Tracker:
     def forecast(self) -> dict[str, dict[str, list[dict[str, Any]]]]:
         """The coming prices per element and in total, in the unit the site's prices are typed in."""
         now = dt_util.now()
-        return forecast(self.ledger, self.spot, now, self._scale(), now.date())
+        keys = [element.element_id for element in self.site.elements] + ["total"]
+        return forecast(self._known(), keys, now.date())
+
+    def _known(self) -> list[PricedSlot]:
+        return known_prices(self.ledger, self.spot, self._scale(), dt_util.now().tzinfo)
+
+    def predicted(self) -> list[PricedSlot]:
+        """What is predicted from where the known prices end. Nothing while the known prices haven't been read, as the
+        prediction's source may have rewritten the hours they cover."""
+        end = self.prices.known_end()
+        if end is None or not self.spot:
+            return []
+        now = dt_util.now()
+        return predicted_prices(self.ledger, self._predictions, max(end, now), self._scale(), now.tzinfo)
+
+    @callback
+    def _keep_prices(self) -> None:
+        now = dt_util.now()
+        self.prices.add_known(self._known(), now)
+        self.prices.add_predicted(self.predicted(), now)
+        self.prices.prune(now)
+        self._prices_store.async_delay_save(self.prices.dump, SAVE_DELAY)
 
     @callback
     def _refresh_spot(self) -> None:
@@ -219,6 +258,12 @@ class Tracker:
                 elif not self._is_nordpool(entity_id):
                     # A sensor whose attributes no longer carry a forecast has none. Nord Pool's last one stays.
                     self.spot.pop(entity_id, None)
+            for entity_id in self._prediction_entities():
+                state = self.hass.states.get(entity_id)
+                # Kept while the sensor is unavailable, as what was predicted is still the latest.
+                if state is not None and (slots := slots_of(state.attributes)) is not None:
+                    self._predictions[entity_id] = slots
+            self._keep_prices()
         finally:
             self._refreshing = False
         self._notify()

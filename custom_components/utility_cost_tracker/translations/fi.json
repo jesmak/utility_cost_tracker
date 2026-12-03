@@ -140,6 +140,7 @@
             "addend": "Lisäys",
             "taxed": "Verollinen",
             "includes_tax": "Hinta sisältää veron",
+            "prediction_entity": "Hintaennusteanturi",
             "timing": "Milloin voimassa",
             "consumption_entity": "Erillinen mittari",
             "factor": "Muuntokerroin"
@@ -149,6 +150,7 @@
             "addend": "Lisätään kertoimen jälkeen. Muuten jätä arvoksi 0.",
             "taxed": "Kululajin vero lisätään tähän kuluun.",
             "includes_tax": "Valitse tämä, jos anturin hinta ja lisäys sisältävät jo veron.",
+            "prediction_entity": "Anturi, jossa on ennustettuja hintoja tiedossa olevia pidemmälle.",
             "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole. Esimerkiksi yösiirto päiväsiirron rinnalla.",
             "consumption_entity": "Jätä tyhjäksi, niin käytetään kohteen mittaria. Valitse alamittari, esimerkiksi autolaturin, jos hinnoitellaan vain sen kulutus.",
             "factor": "Kulutus kerrotaan tällä ennen hinnoittelua. Muuten jätä arvoksi 1."
@@ -169,6 +171,18 @@
             "price": "Valuuttana, vaikka hinnat kirjoitettaisiin sadasosina. Hyvitys merkitään negatiivisena.",
             "taxed": "Kululajin vero lisätään tähän kuluun.",
             "includes_tax": "Valitse tämä, jos kirjoitat summan verollisena, niin kuin se lukee sopimuksessa tai laskussa."
+          }
+        },
+        "prediction": {
+          "title": "Hintaennuste",
+          "description": "Missä muodossa ennusteanturin hinnat ovat.",
+          "data": {
+            "prediction_multiplier": "Ennusteen kerroin",
+            "prediction_includes_tax": "Ennuste sisältää veron"
+          },
+          "data_description": {
+            "prediction_multiplier": "Kun hinta täytyy muuntaa esim. euroista senteiksi. Jos hintaa ei tarvitse muuntaa, jätä arvoksi 1.",
+            "prediction_includes_tax": "Valitse tämä, jos ennustettu hinta sisältää jo veron."
           }
         },
         "window": {
@@ -199,12 +213,14 @@
             "fee_period": "Veloitusjakso",
             "taxed": "Verollinen",
             "includes_tax": "Hinta sisältää veron",
+            "prediction_entity": "Hintaennusteanturi",
             "timing": "Milloin voimassa",
             "consumption_entity": "Erillinen mittari",
             "factor": "Muuntokerroin"
           },
           "data_description": {
             "includes_tax": "Valitse tämä, jos kirjoitat hinnan verollisena, niin kuin se lukee sopimuksessa tai laskussa.",
+            "prediction_entity": "Anturi, jossa on ennustettuja hintoja tiedossa olevia pidemmälle.",
             "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole.",
             "consumption_entity": "Jätä tyhjäksi, niin käytetään kohteen mittaria."
           }
