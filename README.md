@@ -402,6 +402,9 @@ has a taller chart. A card held too low for the estimate's box has the estimate 
 
 ## Utility price card
 
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-light.png#gh-light-mode-only" width="510" alt="The price card with the price now and its Energy and Transfer, a chart of the known prices by the hour with a dashed line of what was predicted, the cheapest, average and most expensive price ahead, and a chart of the prices predicted for the next five days">
+<img src="https://raw.githubusercontent.com/jesmak/utility_cost_tracker/main/docs/images/price-card-dark.png#gh-dark-mode-only" width="510" alt="The price card with the price now and its Energy and Transfer, a chart of the known prices by the hour with a dashed line of what was predicted, the cheapest, average and most expensive price ahead, and a chart of the prices predicted for the next five days">
+
 A second card, in the same file, for a site with a price sensor whose forecast the integration can read. It shows the
 current price and its elements, the known prices as bars, and the cheapest, average and most expensive of those still
 ahead. Pointing at a bar, or tapping it, shows its prices.

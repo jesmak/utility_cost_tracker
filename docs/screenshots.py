@@ -1,10 +1,11 @@
-"""Writes docs/screenshots.json, the plan for the README's hero image (see hass-screenshots).
+"""Writes docs/screenshots.json, the plan for the README's images (see hass-screenshots).
 
 A made-up home's electricity on a January evening, on the contract of the README's first example, shown by the
 integration's own card: the month's bill, today by its hours and the week as a share bar. The card reads a site from
 the integration's websocket command and its history from the statistics the integration writes, so the plan answers
-the command and imports those statistics, and every amount on the dashboard adds up. Run it after changing the data,
-then shoot the image: python3 docs/screenshots.py && npm run shoot -- <this repo> in hass-screenshots.
+the command and imports those statistics, and every amount on the dashboard adds up. The price card has an image of its
+own, of the same home's prices with a made-up prediction. Run it after changing the data, then shoot the images:
+python3 docs/screenshots.py && npm run shoot -- <this repo> in hass-screenshots.
 """
 
 import json
@@ -21,6 +22,11 @@ NIGHT_TRANSFER = 1.6
 ELECTRICITY_TAX = 2.8 / 1.255
 FEES = {"monthly_fee": 3.99 / 1.255, "basic_fee": 12.50 / 1.255}
 SPOT_NOW = 11.42
+# The spot price's mean for tomorrow, already known, and for the days predicted after it.
+TOMORROW = 13.4
+PREDICTED = [10.2, 6.8, 4.9, 9.6, 14.1]
+# How far each hour's prediction was from the price that came, as a share of it, going round.
+MISSES = [0.08, 0.15, 0.1, -0.05, -0.12, 0.04, 0.18, -0.1, -0.2, -0.08, 0.06]
 # Each day of January so far: kWh from 07 to 22, kWh at other times, and the day's mean spot price before tax. The last
 # is today up to the clock.
 DAYS = [
@@ -115,6 +121,34 @@ def amounts(sums: dict[str, float]) -> dict[str, dict[str, float]]:
 
 def statistic(*parts: str) -> str:
     return f"{DOMAIN}:{'_'.join((ENTRY, *parts))}"
+
+
+def element_prices(hour: int, spot: float) -> dict[str, float]:
+    transfer = DAY_TRANSFER if hour in DAY_HOURS else NIGHT_TRANSFER
+    cents = {"energy": spot + MARGIN, "transfer": transfer + ELECTRICITY_TAX}
+    with_tax = {key: value * (1 + TAX_RATE / 100) for key, value in cents.items()}
+    return {key: round(value, 4) for key, value in (with_tax | {"total": sum(with_tax.values())}).items()}
+
+
+def prices() -> dict[str, list]:
+    """The known prices from yesterday to tomorrow, the days predicted after them, and what was predicted of those known."""
+
+    def rows(start: datetime, means: list[float]) -> list[list]:
+        found = []
+        for number in range(24 * len(means)):
+            slot = start + timedelta(hours=number)
+            spot = means[number // 24] * SPOT[slot.hour]
+            if slot <= CLOCK < slot + timedelta(hours=1):
+                spot = SPOT_NOW
+            found.append([slot.isoformat(), (slot + timedelta(hours=1)).isoformat(), element_prices(slot.hour, spot)])
+        return found
+
+    known = rows(TODAY - timedelta(days=1), [DAYS[-2][2], DAYS[-1][2], TOMORROW])
+    predicted = [
+        [start, end, round(slot["total"] + slot["energy"] * MISSES[number % len(MISSES)], 4)]
+        for number, (start, end, slot) in enumerate(known)
+    ]
+    return {"known": known, "ahead": rows(TODAY + timedelta(days=2), PREDICTED), "predicted": predicted}
 
 
 def water(month_start: datetime) -> tuple[dict, dict]:
@@ -298,9 +332,17 @@ def main() -> None:
         },
         "statistics": statistics | water_statistics,
         "commands": {
-            f"{DOMAIN}/site": [{"with": {"entry_id": ENTRY}, "result": site}, {"with": {"entry_id": "water"}, "result": water_site}]
+            f"{DOMAIN}/site": [{"with": {"entry_id": ENTRY}, "result": site}, {"with": {"entry_id": "water"}, "result": water_site}],
+            f"{DOMAIN}/prices": [{"with": {"entry_id": ENTRY}, "result": prices()}],
         },
-        "shots": [{"name": "dashboard", "width": 1000, "view": view}],
+        "shots": [
+            {"name": "dashboard", "width": 1000, "view": view},
+            {
+                "name": "price-card",
+                "width": 500,
+                "card": {"type": "custom:utility-price-card", "site": ENTRY, "title": "Electricity price"},
+            },
+        ],
     }
     Path(__file__).with_name("screenshots.json").write_text(json.dumps(plan, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
 
