@@ -66,6 +66,9 @@ SAVE_DELAY = 30
 # against Home Assistant 2026.11.3's nordpool on 2026-12-02.
 NORDPOOL = "nordpool"
 NORDPOOL_ZONE = dt_util.get_time_zone("Europe/Oslo")
+# The hour in Nord Pool's zone from which tomorrow's prices may be out, and how many minutes apart they are looked for.
+NORDPOOL_PUBLISHES = 13
+NORDPOOL_EVERY = 15
 NORDPOOL_PER_UNIT = 1000
 
 
@@ -299,8 +302,8 @@ class Tracker:
 
     async def _async_nordpool(self, entity_id: str) -> list[Slot] | None:
         """Today's prices and, once out, tomorrow's, from Nord Pool's action. It answers from what the integration
-        already holds and asks Nord Pool's API for any other day, so tomorrow is asked only once its sensor says it
-        is out."""
+        already holds and asks Nord Pool's API for any other day. Tomorrow is asked from the publishing hour on, as the
+        integration itself looks for it only once an hour."""
         registered = er.async_get(self.hass).async_get(entity_id)
         if registered is None or registered.config_entry_id is None:
             return None
@@ -311,7 +314,8 @@ class Tracker:
         if datetime.combine(today, time(), NORDPOOL_ZONE) > dt_util.start_of_local_day():
             days.insert(0, date.fromordinal(today.toordinal() - 1))
         available = self._nordpool_available(entity_id)
-        if available and self.hass.states.is_state(available, STATE_ON):
+        out = available is not None and self.hass.states.is_state(available, STATE_ON)
+        if out or dt_util.now(NORDPOOL_ZONE).hour >= NORDPOOL_PUBLISHES:
             days.append(date.fromordinal(today.toordinal() + 1))
         entries: list[tuple[datetime, datetime | None, float]] = []
         for day in days:
@@ -324,6 +328,9 @@ class Tracker:
                     return_response=True,
                 )
             except HomeAssistantError as error:
+                if day > today and not out and entity_id not in self.spot:
+                    # Not known to be out, and nothing older to keep.
+                    break
                 _LOGGER.warning("Nord Pool's prices for %s couldn't be read for the forecast: %s", day, error)
                 return None
             for price in (response or {}).get(area, []):
@@ -366,8 +373,21 @@ class Tracker:
                 self._changed()
         self._notify()
 
+    def _awaits_tomorrow(self) -> bool:
+        """Whether Nord Pool may have published tomorrow's prices, which aren't here yet."""
+        now = dt_util.now(NORDPOOL_ZONE)
+        if now.hour < NORDPOOL_PUBLISHES:
+            return False
+        tomorrow = datetime.combine(date.fromordinal(now.toordinal() + 1), time(), NORDPOOL_ZONE)
+        prices = {item.price_entity for item in self.site.items if item.price_entity}
+        return any(
+            self._is_nordpool(entity_id) and not any(slot.end > tomorrow for slot in self.spot.get(entity_id, [])) for entity_id in prices
+        )
+
     @callback
     def _tick(self, moment: datetime) -> None:
+        if moment.minute % NORDPOOL_EVERY == 0 and self._awaits_tomorrow():
+            self._refresh_spot()
         if self.ledger.roll(dt_util.as_local(moment)):
             self._changed()
             self._notify()

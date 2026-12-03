@@ -220,8 +220,9 @@ The coming spot prices are read from the price sensor of the site's spot price i
   price (`price`, `value`, `price_ct_per_kwh` or `electricity_price`). These are the names EV Smart Charging
   recognises.
 - **Home Assistant's own Nord Pool integration.** Its sensors carry no prices to come, so they are asked from its
-  `nordpool.get_prices_for_date` action, today's and, once its Tomorrow price available sensor is on, tomorrow's.
-  The forecast asks only for days the integration already holds, which it answers without a request to Nord Pool.
+  `nordpool.get_prices_for_date` action, today's and tomorrow's. Today's it already holds and answers without a request
+  to Nord Pool. Tomorrow's are looked for every 15 minutes from 13 in Oslo's time until they are out, as the integration
+  itself looks for them only once an hour.
 - **Anything else** through a template sensor that writes the prices in the shape above.
 
 Each slot is priced as it stands at its start, by the time windows in force then, so a window that starts inside a

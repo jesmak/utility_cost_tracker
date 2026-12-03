@@ -14,7 +14,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.utility_cost_tracker.const import DOMAIN
 from custom_components.utility_cost_tracker.forecast import TODAY, TOMORROW, Slot, forecast, known_prices, slots_of
@@ -329,6 +329,55 @@ async def test_tomorrow_is_asked_from_nord_pool_once_it_is_out(
     await hass.async_block_till_done()
     assert asked == ["2026-12-01", "2026-12-02", "2026-12-01", "2026-12-02", "2026-12-03"]
     assert len(site_price(hass, entry)[TOMORROW]) == 24
+
+
+async def test_tomorrow_is_looked_for_from_the_publishing_hour_until_it_comes(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    # 13:40 in Helsinki is 12:40 in Oslo.
+    freezer.move_to(at(2026, 12, 2, 13, 40))
+    asked: list[str] = []
+    out = False
+
+    async def answer(call: ServiceCall) -> dict[str, Any]:
+        asked.append(call.data["date"])
+        return {"FI": nord_pool_day(call.data["date"]) if out or call.data["date"] < "2026-12-03" else []}
+
+    async def tick(hour: int, minute: int) -> None:
+        freezer.move_to(at(2026, 12, 2, hour, minute))
+        async_fire_time_changed(hass, at(2026, 12, 2, hour, minute))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    await nord_pool(hass, False, answer)
+    await setup(hass, entry)
+    await tick(13, 45)
+    assert "2026-12-03" not in asked
+    await tick(14, 0)
+    assert asked.count("2026-12-03") == 1
+    await tick(14, 1)
+    assert asked.count("2026-12-03") == 1
+    out = True
+    # The sensor is off all along.
+    await tick(14, 15)
+    assert asked.count("2026-12-03") == 2
+    assert len(site_price(hass, entry)[TOMORROW]) == 24
+    await tick(14, 30)
+    assert asked.count("2026-12-03") == 2
+
+
+async def test_tomorrow_failing_before_it_is_known_to_be_out_leaves_today(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(at(2026, 12, 2, 14, 2))
+
+    async def answer(call: ServiceCall) -> dict[str, Any]:
+        if call.data["date"] == "2026-12-03":
+            raise HomeAssistantError("Nord Pool is down")
+        return {"FI": nord_pool_day(call.data["date"])}
+
+    await nord_pool(hass, False, answer)
+    await setup(hass, entry)
+    assert len(site_price(hass, entry)[TODAY]) == 24
 
 
 async def test_a_change_during_a_read_is_read_after_it(hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory) -> None:
