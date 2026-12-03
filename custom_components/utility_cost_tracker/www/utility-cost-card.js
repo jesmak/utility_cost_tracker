@@ -925,10 +925,10 @@ function running(site, rows, before) {
   return ledger;
 }
 async function line(hass, cache, site, period, from, to, now, rows, unwritten) {
-  const points = (found, factor = 1) => (found ?? []).filter((row) => row.start >= from && row.start < to).map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: (row.change ?? 0) * factor }));
+  const points = (found) => (found ?? []).filter((row) => row.start >= from && row.start < to).map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
   if (period === "day" && site.meter) {
     const read2 = await cache.read(hass, now, [site.meter.entity], from, to, "5minute", ["change"]);
-    const fine = points(read2[site.meter.entity], site.meter.factor);
+    const fine = points(read2[site.meter.entity]);
     if (fine.length) {
       return fine;
     }

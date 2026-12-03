@@ -160,7 +160,7 @@ async def test_the_card_reads_a_site_over_the_websocket(
     transfer = 4 if 7 <= now.hour < 22 else 2
     assert site["prices"]["total"] == pytest.approx((10.5 + transfer) * 1.255)
     assert site["price_scale"] == 100
-    assert site["meter"] == {"entity": METER, "factor": 1}
+    assert site["meter"] == {"entity": METER}
     assert site["removed"] == []
     # The running sums, which the statistics are written from, and the hour they began in.
     assert site["since"] == now.replace(minute=0, second=0, microsecond=0).isoformat()

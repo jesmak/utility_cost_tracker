@@ -174,13 +174,13 @@ async function line(
     rows: Statistics,
     unwritten: number,
 ): Promise<Point[]> {
-    const points = (found: Row[] | undefined, factor = 1) =>
+    const points = (found: Row[] | undefined) =>
         (found ?? [])
             .filter((row) => row.start >= from && row.start < to)
-            .map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: (row.change ?? 0) * factor }));
+            .map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
     if (period === "day" && site.meter) {
         const read = await cache.read(hass, now, [site.meter.entity], from, to, "5minute", ["change"]);
-        const fine = points(read[site.meter.entity], site.meter.factor);
+        const fine = points(read[site.meter.entity]);
         if (fine.length) {
             return fine;
         }

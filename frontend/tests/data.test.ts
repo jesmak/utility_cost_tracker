@@ -205,16 +205,16 @@ describe("the line of consumption", () => {
         expect(view.line!.at(-1)).toEqual({ start: at("2026-11-25T13:00:00Z"), end: NOW, amount: 1.5 });
     });
 
-    it("is by five minutes over a day from the meter's own statistics, scaled by the site's factor", async () => {
-        const metered = { ...site(), meter: { entity: METER, factor: 0.001 } };
-        const view = await load(recorder({ ...RATES, [METER]: 2000 }).hass, "day", 0, wants, metered);
+    it("is by five minutes over a day from the meter's own statistics, in the meter's unit as the totals are", async () => {
+        const metered = { ...site(), meter: { entity: METER } };
+        const view = await load(recorder({ ...RATES, [METER]: 2 }).hass, "day", 0, wants, metered);
         expect(view.line).toHaveLength((15 * 60 + 40) / 5);
         expect(view.line![0].amount).toBeCloseTo(2 / 12);
         expect(view.line![0].end - view.line![0].start).toBe(HOUR / 12);
     });
 
     it("is by the hour over a day the meter has no rows for", async () => {
-        const metered = { ...site(), meter: { entity: METER, factor: 1 } };
+        const metered = { ...site(), meter: { entity: METER } };
         const view = await load(recorder(RATES).hass, "day", 0, wants, metered);
         expect(view.line).toHaveLength(15 + 1);
     });

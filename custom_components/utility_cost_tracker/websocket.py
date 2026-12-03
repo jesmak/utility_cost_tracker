@@ -83,7 +83,7 @@ async def ws_site(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
             "removed": tracker.removed,
             "consumption_statistic": statistic_id(entry, CONSUMPTION),
             # The meter's own statistics are finer than the hourly ones written here, for as long as the recorder keeps them.
-            "meter": {"entity": site.consumption_entity, "factor": site.factor},
+            "meter": {"entity": site.consumption_entity},
             "periods": periods,
             # The statistics' running sums as they are now, and the hour they began in. A sum less the last one written
             # is what the running hour holds.

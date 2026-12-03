@@ -105,8 +105,8 @@ export interface Site {
     /** Items removed from the site, whose statistics still hold what they cost in earlier periods. */
     removed?: RemovedItem[];
     consumption_statistic: string;
-    /** The meter the site reads, and what its readings are multiplied by to get the consumption. */
-    meter?: { entity: string; factor: number };
+    /** The meter the site reads. */
+    meter?: { entity: string };
     /** What each followed period has counted so far. */
     periods: Partial<Record<Period, { start: string; consumption: number; items: Record<string, Amount> }>>;
     /** The current price per unit with tax, per element and as `total`, in the price unit. */
