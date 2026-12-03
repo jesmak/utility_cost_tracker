@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { covers, periodStart, shift, weekNumber } from "../src/periods";
+import { clock, covers, periodStart, shift, weekNumber } from "../src/periods";
 
 const ZONE = "Europe/Helsinki";
 const at = (iso: string) => Date.parse(iso);
@@ -71,4 +71,12 @@ it("a period covers the ones no longer than itself", () => {
     expect(covers("month", "day")).toBe(true);
     expect(covers("month", "month")).toBe(true);
     expect(covers("day", "month")).toBe(false);
+});
+
+describe("clock", () => {
+    it("has a leading zero on a 24-hour clock only", () => {
+        const at = Date.parse("2026-12-03T07:05:00Z");
+        expect(clock(at, "fi", "Europe/Helsinki")).toBe("09.05");
+        expect(clock(at, "en", "Europe/Helsinki").replace(/\s/g, " ")).toBe("9:05 AM");
+    });
 });

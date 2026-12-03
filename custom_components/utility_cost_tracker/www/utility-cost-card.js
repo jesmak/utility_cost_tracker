@@ -707,6 +707,10 @@ function weekNumber(start, zone) {
 function hourOf(at, zone) {
   return wall(at, zone).hour;
 }
+function clock(at, language, zone) {
+  const twelve = new Intl.DateTimeFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
+  return new Intl.DateTimeFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
+}
 
 // src/cost.ts
 function emptyLedger() {
@@ -2889,10 +2893,8 @@ var UtilityPriceCard = class extends i4 {
   day(at) {
     return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
   }
-  /** A time of day. A 12-hour clock's hour has no leading zero. */
   time(at) {
-    const twelve = new Intl.DateTimeFormat(this.language(), { hour: "numeric" }).resolvedOptions().hour12;
-    return this.format(at, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" });
+    return clock(at, this.language(), this.zone());
   }
   format(at, options) {
     return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
@@ -4144,8 +4146,8 @@ var UtilityCostCard = class extends i4 {
     const day = { weekday: "short", day: "numeric", month: "numeric" };
     switch (view.period) {
       case "hour": {
-        const time = { hour: "2-digit", minute: "2-digit" };
-        return [`${date(view.from, time)}\u2013${date(view.to, time)}`, date(view.from, day)];
+        const time = (at) => clock(at, this.language(), this.zone());
+        return [`${time(view.from)}\u2013${time(view.to)}`, date(view.from, day)];
       }
       case "day":
         if (this.offset === 0 || this.offset === -1) {
@@ -4174,8 +4176,8 @@ var UtilityCostCard = class extends i4 {
   columnLabel(part, column) {
     const date = (at, options) => new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
     if (part === "hour") {
-      const time = { hour: "2-digit", minute: "2-digit" };
-      return `${date(column.start, time)}\u2013${date(column.end, time)}`;
+      const time = (at) => clock(at, this.language(), this.zone());
+      return `${time(column.start)}\u2013${time(column.end)}`;
     }
     if (part === "week") {
       const short = { day: "numeric", month: "numeric" };

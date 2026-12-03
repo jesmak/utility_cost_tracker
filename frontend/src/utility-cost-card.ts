@@ -22,7 +22,7 @@ import { gridMinRows, heightCardSize, heightMode, heightStyle, validHeight } fro
 import type { HeightConfig } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
 import { plotStyles, scaleRoom } from "./plot";
-import { PARTS, PERIODS, periodStart, weekNumber } from "./periods";
+import { PARTS, PERIODS, clock, periodStart, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
 import { decimals, niceUp, twoSided } from "./scale";
@@ -944,8 +944,8 @@ export class UtilityCostCard extends LitElement {
         const day: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "numeric" };
         switch (view.period) {
             case "hour": {
-                const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
-                return [`${date(view.from, time)}–${date(view.to, time)}`, date(view.from, day)];
+                const time = (at: number) => clock(at, this.language(), this.zone());
+                return [`${time(view.from)}–${time(view.to)}`, date(view.from, day)];
             }
             case "day":
                 if (this.offset === 0 || this.offset === -1) {
@@ -976,8 +976,8 @@ export class UtilityCostCard extends LitElement {
         const date = (at: number, options: Intl.DateTimeFormatOptions) =>
             new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
         if (part === "hour") {
-            const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
-            return `${date(column.start, time)}–${date(column.end, time)}`;
+            const time = (at: number) => clock(at, this.language(), this.zone());
+            return `${time(column.start)}–${time(column.end)}`;
         }
         if (part === "week") {
             const short: Intl.DateTimeFormatOptions = { day: "numeric", month: "numeric" };

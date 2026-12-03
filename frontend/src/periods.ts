@@ -124,3 +124,9 @@ export function weekNumber(start: number, zone: string | undefined): number {
 export function hourOf(at: number, zone: string | undefined): number {
     return wall(at, zone).hour;
 }
+
+/** A time of day. A 12-hour clock's hour has no leading zero. */
+export function clock(at: number, language: string, zone: string | undefined): string {
+    const twelve = new Intl.DateTimeFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
+    return new Intl.DateTimeFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
+}

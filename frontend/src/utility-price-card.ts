@@ -11,7 +11,7 @@ import { ScrollFade, fadeStyles, scrollIndicator, validScrollIndicator } from ".
 import type { HomeAssistant } from "./hass";
 import { gridMinRows, heightCardSize, heightStyle, validHeight } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
-import { hourOf, periodStart, shift } from "./periods";
+import { clock, hourOf, periodStart, shift } from "./periods";
 import { plotStyles, scaleRoom } from "./plot";
 import "./price-editor";
 import {
@@ -758,10 +758,8 @@ export class UtilityPriceCard extends LitElement {
         return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
     }
 
-    /** A time of day. A 12-hour clock's hour has no leading zero. */
     private time(at: number): string {
-        const twelve = new Intl.DateTimeFormat(this.language(), { hour: "numeric" }).resolvedOptions().hour12;
-        return this.format(at, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" });
+        return clock(at, this.language(), this.zone());
     }
 
     private format(at: number, options: Intl.DateTimeFormatOptions): string {
