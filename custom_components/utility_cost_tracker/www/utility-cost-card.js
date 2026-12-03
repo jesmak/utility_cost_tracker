@@ -620,7 +620,7 @@ var INCOME_COLOR = "var(--utility-cost-income-color, var(--success-color, #43a04
 
 // src/periods.ts
 var PERIODS = ["hour", "day", "week", "month", "year"];
-var PARTS = { day: "hour", week: "day", month: "day", year: "week" };
+var PARTS = { day: "hour", week: "day", month: "day", year: "month" };
 var HOUR_MS = 36e5;
 var formats = /* @__PURE__ */ new Map();
 function wall(at, zone) {
@@ -1033,7 +1033,7 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
   }
   if (wants.chart && part) {
     view.columns = [];
-    const next = (start2) => Math.min(shift(part, periodStart(part, start2, zone), 1, zone), to);
+    const next = (start2) => shift(part, start2, 1, zone);
     for (let start2 = from; start2 < to; start2 = next(start2)) {
       const end = next(start2);
       const column = {
@@ -1310,10 +1310,9 @@ var en_default = {
     dearest: "Most expensive",
     miss: "Prediction missed by on average",
     predicted: "Predicted",
+    predicted_legend: "prediction",
     difference: "Difference",
     prediction: "Prediction",
-    below: "under {value}",
-    above: "{value} or more",
     price_chart: "Prices",
     prediction_chart: "Predicted prices",
     prices_ended: "Known prices ended on {time}"
@@ -1346,7 +1345,7 @@ var en_default = {
     consumption_soft_max: "Consumption scale at least",
     consumption_soft_max_helper: "Per hour, in kW for energy in kWh. Higher use grows the scale.",
     cost_soft_max: "Cost scale at least",
-    cost_soft_max_helper: "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a week long 168 times. Higher costs grow the scale.",
+    cost_soft_max_helper: "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a month long 730 times. Higher costs grow the scale.",
     lines: "The bill's lines",
     lines_all: "All",
     lines_picked: "Only the picked ones",
@@ -1476,10 +1475,9 @@ var fi_default = {
     dearest: "Kallein",
     miss: "Ennuste poikkesi keskim\xE4\xE4rin",
     predicted: "Ennustettu",
+    predicted_legend: "ennuste",
     difference: "Ero",
     prediction: "Ennuste",
-    below: "alle {value}",
-    above: "v\xE4hint\xE4\xE4n {value}",
     price_chart: "Hinnat",
     prediction_chart: "Ennustetut hinnat",
     prices_ended: "Tiedossa olevat hinnat loppuivat {time}"
@@ -1512,7 +1510,7 @@ var fi_default = {
     consumption_soft_max: "Kulutuksen asteikko v\xE4hint\xE4\xE4n",
     consumption_soft_max_helper: "Tunnissa, kWh-energialle kW. Suurempi kulutus kasvattaa asteikkoa.",
     cost_soft_max: "Kustannusten asteikko v\xE4hint\xE4\xE4n",
-    cost_soft_max_helper: "Tunnissa. Tunnin pylv\xE4s saa t\xE4m\xE4n sellaisenaan, vuorokauden pylv\xE4s 24-kertaisena ja viikon pylv\xE4s 168-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
+    cost_soft_max_helper: "Tunnissa. Tunnin pylv\xE4s saa t\xE4m\xE4n sellaisenaan, vuorokauden pylv\xE4s 24-kertaisena ja kuukauden pylv\xE4s 730-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
     lines: "Laskun rivit",
     lines_all: "Kaikki",
     lines_picked: "Vain eritellyt",
@@ -1907,8 +1905,25 @@ if (!customElements.get("utility-cost-card-editor")) {
 }
 
 // src/plot.ts
-function scaleRoom(numbers) {
-  return numbers.join("\n");
+var NUMBER_HEIGHT = 15;
+var NUMBER_GAP = 3;
+var LEGEND_PADDING = 6;
+var LEGEND_SHARE = 0.3;
+var LABEL_SHARE = 0.013;
+var labelFits = (share, label) => Math.min(share, 1 - share) >= label.length * LABEL_SHARE;
+var numbersRoom = (numbers, unit) => numbers.map((number) => `${number} ${unit}`).join("\n");
+function fitLegend(legend, plot, scale2, beside = false) {
+  if (!legend || !plot?.clientHeight) {
+    return { share: 0, reaches: false };
+  }
+  const room = (plot.querySelector("[data-room]")?.offsetWidth ?? 0) + 2 * NUMBER_GAP;
+  legend.style.width = "";
+  legend.style.maxWidth = beside ? `${plot.clientWidth - room - NUMBER_GAP}px` : "";
+  const entries = [...legend.children].map((entry) => entry.getBoundingClientRect());
+  const width = Math.max(...entries.map((entry) => entry.right)) - Math.min(...entries.map((entry) => entry.left));
+  legend.style.width = `${Math.ceil(width / scale2 + 2 * LEGEND_PADDING)}px`;
+  const share = (legend.offsetHeight + 2 * NUMBER_GAP) / plot.clientHeight;
+  return { share: Math.min(Math.round(share * 100) / 100, 1), reaches: legend.offsetLeft < room };
 }
 var plotStyles = i`
     :host {
@@ -1917,31 +1932,72 @@ var plotStyles = i`
         --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
         --plot-radius: 4px;
     }
-    /* A scale's numbers are at the card's edge, where its other parts end, and the widest has this gap to the chart. */
-    .scale,
-    .room {
-        position: relative;
-        flex: none;
-        box-sizing: border-box;
-        min-width: 1ch;
-        padding-right: 6px;
-        font-variant-numeric: tabular-nums;
-        font-size: 10.5px;
-        line-height: 14px;
-        color: var(--secondary-text-color);
-        white-space: nowrap;
+    /* Each number is under its line, over the bars. */
+    .numbers {
+        position: absolute;
+        inset: 0;
+        container-type: size;
+        pointer-events: none;
     }
-    .scale.rate,
-    .room.rate {
-        padding: 0 0 0 6px;
-    }
-    [data-room]::before {
+    .numbers [data-room]::before {
         content: attr(data-room);
-        display: block;
-        height: 0;
-        overflow: hidden;
-        visibility: hidden;
         white-space: pre;
+    }
+    .numbers [data-room] {
+        visibility: hidden;
+        font-style: normal;
+    }
+    .numbers span,
+    .numbers [data-room] {
+        position: absolute;
+        left: ${NUMBER_GAP}px;
+        margin-top: ${NUMBER_GAP}px;
+        padding: 0 4px;
+        border-radius: 3px;
+        font-size: 10.5px;
+        line-height: ${NUMBER_HEIGHT}px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--card-background-color, var(--ha-card-background)) 70%, transparent);
+    }
+    .numbers.rate span {
+        left: auto;
+        right: ${NUMBER_GAP}px;
+    }
+    /* A low chart has room for the first number only. */
+    @container (max-height: 72px) {
+        .numbers span + span {
+            display: none;
+        }
+    }
+    /* Over the chart, whose bars end under it. */
+    .legend.inside {
+        position: absolute;
+        top: ${NUMBER_GAP}px;
+        right: ${NUMBER_GAP}px;
+        max-width: calc(100% - ${2 * NUMBER_GAP}px);
+        max-height: calc(100% - ${2 * NUMBER_GAP}px);
+        overflow: hidden;
+        box-sizing: border-box;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 10px;
+        padding: 0 ${LEGEND_PADDING}px;
+        border-radius: 3px;
+        font-size: 11px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--card-background-color, var(--ha-card-background)) 80%, transparent);
+        pointer-events: none;
+    }
+    .legend.inside span {
+        display: flex;
+        align-items: center;
+    }
+    .legend.inside i {
+        flex: none;
+        margin: 0 6px 0 0;
     }
     .axis-row {
         flex: none;
@@ -2121,8 +2177,7 @@ function schema2(site, config, text) {
         }))
       }
     ] : [],
-    ...rowStepSchema(config, text),
-    ...scrollIndicatorSchema(text)
+    ...rowStepSchema(config, text)
   ];
 }
 var UtilityPriceCardEditor = class extends i4 {
@@ -2145,7 +2200,7 @@ var UtilityPriceCardEditor = class extends i4 {
     return b2`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS2, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR), prediction_start: predictionStart(this.config) }}
+                .data=${{ ...DEFAULTS2, ...rowStepData(this.config), prediction_start: predictionStart(this.config) }}
                 .schema=${schema2(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry) => this.helper(entry.name)}
@@ -2172,7 +2227,7 @@ var UtilityPriceCardEditor = class extends i4 {
     });
   }
   valueChanged(event) {
-    const config = tidyScrollIndicator(tidyRowStep(event.detail.value), DEFAULT_SCROLL_INDICATOR);
+    const config = tidyRowStep(event.detail.value);
     if (config.site !== this.config.site) {
       delete config.colors;
       delete config.threshold_element;
@@ -2369,21 +2424,20 @@ var TOGGLE_HEIGHT = 28;
 var CURRENT_HEIGHT = 40;
 var SPLIT_HEIGHT = 18;
 var AXIS_HEIGHT = 18;
-var UNIT_HEIGHT = 14;
-var KNOWN_HEIGHT = 150;
+var KNOWN_HEIGHT = 135;
 var KNOWN_LEAST = 40;
-var AHEAD_HEIGHT = 90;
+var AHEAD_HEIGHT = 105;
 var AHEAD_LEAST = 36;
 var LABEL_HEIGHT = 18;
 var TILES_HEIGHT = 60;
-var LEGEND_HEIGHT = 20;
 var DENSE_FROM = 150;
 var UtilityPriceCard = class extends i4 {
   constructor() {
-    super();
+    super(...arguments);
     this.now = Date.now();
     this.filled = 0;
     this.topped = false;
+    this.headroom = 0;
     this.asked = 0;
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     this.reads = 0;
@@ -2393,11 +2447,6 @@ var UtilityPriceCard = class extends i4 {
         this.pointed = void 0;
       }
     };
-    new ScrollFade(
-      this,
-      () => this.held() ? [...this.renderRoot.querySelectorAll(".legend")] : [],
-      () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR)
-    );
   }
   static getConfigElement() {
     return document.createElement("utility-price-card-editor");
@@ -2421,9 +2470,6 @@ var UtilityPriceCard = class extends i4 {
     }
     if (!validRowStep(config)) {
       throw fail("invalid_row_step");
-    }
-    if (!validScrollIndicator(config)) {
-      throw fail("invalid_scroll_indicator");
     }
     if ([config.hours_past, config.hours_future].some((hours) => hours != null && !(Number.isFinite(hours) && hours >= 0))) {
       throw fail("invalid_hours");
@@ -2545,10 +2591,7 @@ var UtilityPriceCard = class extends i4 {
     const further = match && boundary !== void 0 ? matched(prices, aheadFrom, boundary) : [];
     const miss = predictions.length || further.length ? meanMiss(prices, from, Math.max(to, boundary ?? to)) : void 0;
     const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
-    const room = [
-      ...charted ? this.scale(prices, shown2, predictions).numbers : [],
-      ...ahead.length ? this.scale(prices, ahead, further).numbers : []
-    ];
+    const legend = showsPart(config, "show_price_legend") ? this.legend(prices, charted && predictions.length > 0 || further.length > 0, price) : A;
     const name = config.title || site.name;
     return b2`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
@@ -2587,7 +2630,7 @@ var UtilityPriceCard = class extends i4 {
     )}
                                             </div>` : A}
                               </div>` : A}
-                    ${charted ? this.chart("known", site, prices, shown2, predictions, from, to, digits, room) : A}
+                    ${charted ? this.chart("known", site, prices, shown2, predictions, from, to, digits, legend) : A}
                     ${ended ? b2`<div class="part ended">
                                   ${this.text("card.prices_ended").replace("{time}", this.format(knownEnd, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }))}
                               </div>` : A}
@@ -2600,8 +2643,7 @@ var UtilityPriceCard = class extends i4 {
                                   ${this.tile("card.mean", price(facts.average), facts.left)}
                                   ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
                               </div>` : A}
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1).end, digits, room, boundary) : A}
-                    ${showsPart(config, "show_price_legend") && (charted || ahead.length) ? this.legend(site, prices, charted && predictions.length > 0 || further.length > 0, price) : A}
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1).end, digits, charted ? A : legend, boundary) : A}
                 </div>
             </ha-card>
         `;
@@ -2632,23 +2674,25 @@ var UtilityPriceCard = class extends i4 {
             ><span title=${when}>${when}</span>
         </div>`;
   }
-  /** A chart's scale of round steps, and its numbers as they are written. */
-  scale(prices, slots, predictions) {
+  /** A chart's scale of round steps. */
+  scale(prices, slots, predictions, legend) {
     const high = (slot) => Math.max(slot.total, this.stack(prices, slot).up);
     const low = (slot) => Math.min(slot.total, -this.stack(prices, slot).down);
     const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
     const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
     const step2 = niceUp((top + bottom) / 3);
-    const above = step2 ? Math.ceil(top / step2 - 1e-9) : 0;
+    const clear = legend ? (top + bottom) / (1 - Math.min(this.headroom, LEGEND_SHARE)) - bottom : 0;
+    const end = Math.max(step2 ? Math.ceil(top / step2 - 1e-9) * step2 : 0, clear);
+    const above = step2 ? Math.floor(end / step2 + 1e-9) : 0;
     const below = step2 ? Math.floor(bottom / step2 + 1e-9) : 0;
     const ticks = Array.from({ length: above + below + 1 }, (_2, index) => above - index);
-    const numbers = ticks.map((tick) => this.number(tick * step2, 0, decimals(step2)));
-    return { step: step2, above, bottom, ticks, numbers };
+    return { step: step2, end, bottom, ticks };
   }
-  chart(name, site, prices, slots, predictions, from, to, digits, room, boundary) {
-    const { step: step2, above, bottom, ticks, numbers } = this.scale(prices, slots, predictions);
-    const span = above * step2 + bottom || 1;
-    const place = (value) => (above * step2 - value) / span * 100;
+  chart(name, site, prices, slots, predictions, from, to, digits, legend, boundary) {
+    const { step: step2, end, bottom, ticks } = this.scale(prices, slots, predictions, legend !== A);
+    const numbers = step2 ? ticks.filter((tick) => tick !== 0) : [];
+    const span = end + bottom || 1;
+    const place = (value) => (end - value) / span * 100;
     const edge = (tick) => place(tick * step2) < 0.01 || place(tick * step2) > 99.99;
     const across = (at) => (at - from) / (to - from) * 1e3;
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
@@ -2662,12 +2706,6 @@ var UtilityPriceCard = class extends i4 {
                           ><span>${this.day(from)} – ${this.day(to - 1)}</span>
                       </div>` : A}
             <div class="frame">
-                <div class="scale" data-room=${scaleRoom(room)} aria-hidden="true">
-                    <span class="unit">${site.price_unit}</span>
-                    <div class="numbers">
-                        ${step2 ? ticks.map((tick, index) => b2`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
-                    </div>
-                </div>
                 <div
                     class="plot"
                     role="img"
@@ -2702,13 +2740,22 @@ var UtilityPriceCard = class extends i4 {
                         ${mixed ? w`<line class="boundary" x1=${across(boundary)} x2=${across(boundary)} y1="0" y2="100" />` : A}
                         ${this.now >= from && this.now < to ? w`<line class="now-line" x1=${across(this.now)} x2=${across(this.now)} y1="0" y2="100" />` : A}
                     </svg>
+                    <div class="numbers" aria-hidden="true">
+                        <i
+                            data-room=${numbersRoom(
+      numbers.map((tick) => this.number(tick * step2, decimals(step2))),
+      site.price_unit
+    )}
+                        ></i>
+                        ${numbers.map((tick, index) => b2`<span style="top: ${`min(${place(tick * step2)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step2, decimals(step2))}${index ? A : ` ${site.price_unit}`}</span>`)}
+                    </div>
                     ${pointed ? this.tip(name === "ahead" && pointed.start >= (boundary ?? from) ? "ahead" : "known", prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
                 </div>
+                ${legend}
             </div>
             <div class="axis-row" aria-hidden="true">
-                <div class="room" data-room=${scaleRoom(room)}></div>
                 <div class="axis">
-                    ${this.axis(from, to).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
+                    ${this.axis(from, to).filter((tick) => labelFits(across(tick.at) / 1e3, tick.label)).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
                 </div>
             </div>
         </div>`;
@@ -2808,7 +2855,7 @@ var UtilityPriceCard = class extends i4 {
                           >` : A}
         </div>`;
   }
-  legend(site, prices, predicted, price) {
+  legend(prices, predicted, price) {
     const entries = [];
     if (this.config?.color_by === "thresholds") {
       const sorted = sortedThresholds(this.config.thresholds);
@@ -2816,7 +2863,7 @@ var UtilityPriceCard = class extends i4 {
         const limit = (value) => Number.isInteger(value) ? this.number(value, 0) : price(value);
         sorted.forEach((threshold, index) => {
           const next = sorted[index + 1]?.value;
-          const name = index === 0 ? this.text("card.below").replace("{value}", limit(next)) : next === void 0 ? this.text("card.above").replace("{value}", `${limit(threshold.value)} ${site.price_unit}`) : `${limit(threshold.value)}\u2013${limit(next)}`;
+          const name = index === 0 ? `< ${limit(next)}` : next === void 0 ? `\u2265 ${limit(threshold.value)}` : `${limit(threshold.value)}\u2013${limit(next)}`;
           entries.push({ color: thresholdColor(sorted, threshold.value), name });
         });
       }
@@ -2836,9 +2883,9 @@ var UtilityPriceCard = class extends i4 {
     if (!entries.length && !predicted) {
       return A;
     }
-    return b2`<div class="part legend">
+    return b2`<div class="legend inside">
             ${entries.map((entry) => b2`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name}</span>`)}
-            ${predicted ? b2`<span><i class="dash"></i>${this.text("card.predicted")}</span>` : A}
+            ${predicted ? b2`<span><i class="dash"></i>${this.text("card.predicted_legend")}</span>` : A}
         </div>`;
   }
   /** Follows a mouse over the bars, and a finger from its touch on. */
@@ -2944,13 +2991,12 @@ var UtilityPriceCard = class extends i4 {
     const config = this.config;
     const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsSplit(config) ? SPLIT_HEIGHT : 0);
     const parts = [HEADER_HEIGHT];
-    if (showsPart(config, "show_chart")) parts.push(UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT);
+    if (showsPart(config, "show_chart")) parts.push(KNOWN_LEAST + AXIS_HEIGHT);
     if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
     if (current) parts.push(current);
     if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
     if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
-    if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
-    if (showsPart(config, "show_price_legend") && showsCharts(config)) parts.push(LEGEND_HEIGHT);
+    if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
     return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + HELD_GAP * (parts.length - 1);
   }
   /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
@@ -2979,10 +3025,12 @@ var UtilityPriceCard = class extends i4 {
       return;
     }
     const scale2 = drawnScale(card);
+    const legend = content.querySelector(".legend");
+    this.headroom = fitLegend(legend, legend?.parentElement?.querySelector(".plot") ?? null, scale2, true).share;
     const parts = [...content.children];
     const style = getComputedStyle(card);
     const heights = parts.map(
-      (part) => part.classList.contains("chart") ? UNIT_HEIGHT + AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT) : part.classList.contains("legend") ? part.scrollHeight : part.getBoundingClientRect().height / scale2
+      (part) => part.classList.contains("chart") ? AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT) : part.getBoundingClientRect().height / scale2
     );
     const needed = heights.reduce((sum, height) => sum + height, 0) + (this.held() ? HELD_GAP : GAP) * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
     const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
@@ -3002,7 +3050,6 @@ var UtilityPriceCard = class extends i4 {
   }
   static get styles() {
     return [
-      fadeStyles,
       plotStyles,
       i`
                 ha-card {
@@ -3020,7 +3067,7 @@ var UtilityPriceCard = class extends i4 {
                     padding: ${PADDING}px;
                     box-sizing: border-box;
                 }
-                /* Held lower than its parts, the card draws its charts lower, and scrolls its legend. */
+                /* Held lower than its parts, the card draws its charts lower. */
                 .held .content {
                     gap: ${HELD_GAP}px;
                     flex: 1 1 auto;
@@ -3171,41 +3218,18 @@ var UtilityPriceCard = class extends i4 {
                 .chart {
                     display: flex;
                     flex-direction: column;
-                    flex: 5 1 ${UNIT_HEIGHT + KNOWN_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT}px;
+                    flex: 1 1 ${KNOWN_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${KNOWN_LEAST + AXIS_HEIGHT}px;
                 }
                 .chart.ahead {
-                    flex: 3 1 ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
+                    flex: 1 1 ${LABEL_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
                 }
                 .frame {
                     flex: 1 1 0;
                     min-height: 0;
+                    position: relative;
                     display: flex;
-                    padding-top: ${UNIT_HEIGHT}px;
-                }
-                /* A low chart has no room for every step's number. */
-                .numbers {
-                    position: absolute;
-                    inset: 0;
-                    container-type: size;
-                }
-                @container (max-height: 56px) {
-                    .numbers .minor {
-                        display: none;
-                    }
-                }
-                .numbers span {
-                    position: absolute;
-                    left: 0;
-                    transform: translateY(-50%);
-                }
-                .scale .unit {
-                    position: absolute;
-                    top: -14px;
-                    left: 100%;
-                    right: auto;
-                    transform: none;
                 }
                 .plot {
                     position: relative;
@@ -3354,33 +3378,18 @@ var UtilityPriceCard = class extends i4 {
                     height: 7px;
                     border-radius: 2px;
                 }
-                .legend {
-                    display: flex;
-                    flex-wrap: wrap;
-                    column-gap: 14px;
-                    font-size: 12px;
-                    line-height: ${LEGEND_HEIGHT}px;
-                    color: var(--secondary-text-color);
-                }
-                .held .legend {
-                    flex: 0 1 auto;
-                    min-height: ${LEGEND_HEIGHT}px;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    scrollbar-gutter: stable;
+                .legend.inside {
+                    /* Beside the plot rather than in it, so its edge counts too. */
+                    top: ${NUMBER_GAP + 1}px;
+                    right: ${NUMBER_GAP + 1}px;
                 }
                 .legend .dot {
-                    display: inline-block;
                     width: 10px;
                     height: 10px;
                     border-radius: 3px;
-                    margin-right: 6px;
                 }
                 .dash {
-                    display: inline-block;
                     width: 14px;
-                    margin-right: 6px;
-                    vertical-align: middle;
                     border-top: 1.5px dashed var(--utility-price-predicted-color, var(--primary-text-color));
                 }
             `
@@ -3420,6 +3429,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], UtilityPriceCard.prototype, "topped", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "headroom", 2);
 var px = (value) => Number.parseFloat(value) || 0;
 if (!customElements.get("utility-price-card")) {
   const registry = window;
@@ -3437,7 +3449,7 @@ if (!customElements.get("utility-price-card")) {
 // src/utility-cost-card.ts
 var HOUR_MS4 = 36e5;
 var DENSE_FROM2 = 40;
-var BAR_HOURS = { hour: 1, day: 24, week: 168 };
+var BAR_HOURS = { hour: 1, day: 24, month: 730 };
 var PADDING2 = 16;
 var GAP2 = 12;
 var HEADER_HEIGHT2 = 24;
@@ -3456,7 +3468,7 @@ var AGAINST_HEIGHT = 8;
 var CHART_HEIGHT = 120;
 var CHART_PART_HEIGHT = CHART_HEIGHT + 18 + 16;
 var CHART_LEAST_HEIGHT = 76;
-var LEGEND_HEIGHT2 = 20;
+var LEGEND_HEIGHT = 20;
 var LIST_HEIGHT = 48;
 var UtilityCostCard = class extends i4 {
   constructor() {
@@ -3468,6 +3480,8 @@ var UtilityCostCard = class extends i4 {
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     this.reads = 0;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
+    this.headroom = 0;
+    this.reaches = false;
     new ScrollFade(
       this,
       () => this.held() ? [...this.renderRoot.querySelectorAll(".list")] : [],
@@ -3583,15 +3597,16 @@ var UtilityCostCard = class extends i4 {
     const view = this.view;
     const config = this.config;
     const bill = shown(site, view.ledger, view.period, this.options());
+    const entries = !shows(config, "show_bill") && shows(config, "show_legend") ? this.legend(site, bill) : A;
+    const chart = shows(config, "show_chart") ? this.chart(site, view, bill, entries) : A;
     const full = shows(config, "show_periods") || shows(config, "show_earlier");
     return b2`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
                 <div class="content">
                     ${full ? this.header(site, view, bill) : this.compact(site, view, bill)}
                     ${full && shows(config, "show_estimate") && this.boxed() ? this.estimate(site, view, bill) : A}
-                    ${shows(config, "show_share") ? this.share(site, bill) : A}
-                    ${shows(config, "show_chart") ? this.chart(site, view, bill) : A}
-                    ${shows(config, "show_bill") ? this.bill(site, bill) : shows(config, "show_legend") ? this.legend(site, bill) : A}
+                    ${shows(config, "show_share") ? this.share(site, bill) : A} ${chart}
+                    ${shows(config, "show_bill") ? this.bill(site, bill) : entries !== A && chart === A ? b2`<div class="part list legend">${entries}</div>` : A}
                 </div>
             </ha-card>
         `;
@@ -3918,7 +3933,8 @@ var UtilityCostCard = class extends i4 {
                       </div>` : A}
         </div>`;
   }
-  chart(site, view, bill) {
+  /** The bars and the line, with the legend's entries over them. */
+  chart(site, view, bill, entries) {
     const part = PARTS[view.period];
     if (!view.columns || !part) {
       return A;
@@ -3939,26 +3955,29 @@ var UtilityCostCard = class extends i4 {
     const rateFloor = this.config?.consumption_soft_max ?? 0;
     const cost = twoSided(Math.max(top, costFloor), bottom);
     const above = cost.steps - cost.below;
-    const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)), steps: above };
-    const ticks = Array.from({ length: cost.steps }, (_2, index) => above - index);
-    const at = (tick) => (tick + cost.below) / cost.steps * 100;
-    const costTop = cost.step * cost.steps || 1;
-    const rateTop = rate.step * rate.steps || 1;
+    const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)) };
+    const reach = Math.max(cost.step ? top / cost.step : 0, rate.step ? most / rate.step : 0);
+    const covered = entries === A ? 0 : this.headroom;
+    const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(covered, LEGEND_SHARE)));
+    const highest = Math.floor(steps + 1e-9) - cost.below;
+    const ticks = Array.from({ length: highest + cost.below }, (_2, index) => highest - index);
+    const at = (tick) => (tick + cost.below) / steps * 100;
+    const costTop = cost.step * steps || 1;
+    const rateTop = rate.step * (steps - cost.below) || 1;
     const zero = at(0);
     const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
-    const numbers = (step2, kind) => step2 ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" || tick > 0).map((tick) => ({ tick, text: this.number(tick * step2, 0, decimals(step2)) })) : [];
-    const costNumbers = numbers(cost.step, "cost");
-    const rateNumbers = numbers(rate.step, "rate");
-    const room = (shown2) => scaleRoom(shown2.map((number) => number.text));
-    const side = (unit, shown2, kind) => b2`<div class="scale ${kind}" data-room=${room(shown2)} aria-hidden="true">
-                <span class="unit">${unit}</span>
-                ${shown2.map(({ tick, text }) => b2`<span class="number" style="bottom: ${at(tick)}%">${text}</span>`)}
+    const numbers = (step2, unit, kind) => step2 ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= covered * 100 || kind === "cost" && !this.reaches).map((tick, index) => ({ tick, text: `${this.number(tick * step2, decimals(step2))}${index ? "" : ` ${unit}`}` })) : [];
+    const costNumbers = numbers(cost.step, currency, "cost");
+    const rateNumbers = most > 0 ? numbers(rate.step, this.rateUnit(site), "rate") : [];
+    const costRoom = cost.step ? ticks.filter((tick) => tick > 0).map((tick) => this.number(tick * cost.step, decimals(cost.step))) : [];
+    const side = (shown2, kind) => b2`<div class="numbers ${kind}" aria-hidden="true">
+                ${kind === "cost" ? b2`<i data-room=${numbersRoom(costRoom, currency)}></i>` : A}
+                ${shown2.map(({ tick, text }) => b2`<span style="top: ${`min(${100 - at(tick)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${text}</span>`)}
             </div>`;
     const dense = columns.length > DENSE_FROM2;
     const gap = dense ? 1 : 2;
     return b2`<div class="part chart">
             <div class="plot">
-                ${side(currency, costNumbers, "cost")}
                 <div
                     class="bars ${dense ? "dense" : ""}"
                     role="group"
@@ -3994,24 +4013,19 @@ var UtilityCostCard = class extends i4 {
     ).join(" ")}
                                   />
                               </svg>` : A}
+                    ${side(costNumbers, "cost")}${side(rateNumbers, "rate")}
+                    ${entries === A ? A : b2`<div class="legend inside">${entries}</div>`}
                     ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered / columns.length) : A}
                 </div>
-                ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : A}
             </div>
             <div class="axis-row">
-                <div class="room" data-room=${room(costNumbers)}></div>
                 <div class="axis">
-                    ${this.axis(view, part).map(
-      (entry) => (
-        // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width.
-        b2`<span
-                                style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
-                                >${entry.label}</span
-                            >`
-      )
-    )}
+                    ${this.axis(view, part).map((entry) => {
+      const middle = `(100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px`;
+      const half = `${(entry.label.length * 0.55).toFixed(2)}ch`;
+      return b2`<span style="left: ${`clamp(${half}, ${middle}, 100% - ${half})`}">${entry.label}</span>`;
+    })}
                 </div>
-                ${most > 0 ? b2`<div class="room rate" data-room=${room(rateNumbers)}></div>` : A}
             </div>
             ${Math.abs(fees) > 5e-3 ? b2`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>` : A}
         </div>`;
@@ -4059,16 +4073,16 @@ var UtilityCostCard = class extends i4 {
     const index = Math.floor((event.clientX - plot.left) / plot.width * count);
     this.hovered = index >= 0 && index < count ? index : void 0;
   }
-  /** Where a moment is along the bars, in bars from the left, as a year's first and last weeks are shorter than their bars. */
+  /** Where a moment is along the bars, in bars from the left, by its share of the bar it is in. */
   across(columns, at) {
     const index = columns.findIndex((column2) => at < column2.end);
     const column = columns[index];
     return column ? index + Math.max(at - column.start, 0) / (column.end - column.start) : columns.length;
   }
-  /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's week. */
+  /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's month. */
   open(part, start) {
     const zone = this.zone();
-    const span = { hour: HOUR_MS4, day: 24 * HOUR_MS4, week: 7 * 24 * HOUR_MS4 }[part];
+    const span = { hour: HOUR_MS4, day: 24 * HOUR_MS4, month: BAR_HOURS.month * HOUR_MS4 }[part];
     this.hovered = void 0;
     this.picked = part;
     this.offset = Math.round((periodStart(part, start, zone) - periodStart(part, Date.now(), zone)) / span);
@@ -4122,7 +4136,7 @@ var UtilityCostCard = class extends i4 {
   several(site, bill) {
     return site.elements.length > 1 || bill.elements.some((element) => element.element.id === REMOVED);
   }
-  /** Without the bill, the colours are told by a legend, when a bar or a chart shows them. */
+  /** The legend's entries. Without the bill they tell the colours, when a bar or a chart shows them. */
   legend(site, bill) {
     if (!shows(this.config, "show_share") && !shows(this.config, "show_chart")) {
       return A;
@@ -4134,11 +4148,11 @@ var UtilityCostCard = class extends i4 {
     if (!entries.length) {
       return A;
     }
-    return b2`<div class="part list legend">
-            ${entries.map(
-      (entry) => b2`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name} ${this.money(site, entry.value)}</span>`
-    )}
-        </div>`;
+    return b2`${entries.map(
+      (entry) => b2`<span
+                    ><i class="dot" style="background: ${entry.color}"></i><span>${entry.name}</span> ${this.money(site, entry.value)}</span
+                >`
+    )}`;
   }
   /** The period's name, what is said under it, and for a month a brief name for where the long one doesn't fit. */
   label(view) {
@@ -4179,19 +4193,15 @@ var UtilityCostCard = class extends i4 {
       const time = (at) => clock(at, this.language(), this.zone());
       return `${time(column.start)}\u2013${time(column.end)}`;
     }
-    if (part === "week") {
-      const short = { day: "numeric", month: "numeric" };
-      const week = this.text("card.week").replace(
-        "{number}",
-        String(weekNumber(periodStart("week", column.start, this.zone()), this.zone()))
-      );
-      return `${week}, ${date(column.start, short)}\u2013${date(column.end - 1, short)}`;
+    if (part === "month") {
+      const month = date(column.start, { month: "long", year: "numeric" });
+      return month.charAt(0).toUpperCase() + month.slice(1);
     }
     return date(column.start, { weekday: "short", day: "numeric", month: "numeric" });
   }
   /**
    * A few labels under the bars, each with the place of the bar it is under: every sixth hour of a day, weekdays, days
-   * of a month, the months a year's weeks are in.
+   * of a month, every other month of a year.
    */
   axis(view, part) {
     const columns = view.columns ?? [];
@@ -4205,7 +4215,11 @@ var UtilityCostCard = class extends i4 {
       const weekday = format({ weekday: "short" });
       return columns.map((column, place) => under(place, weekday.format(column.start)));
     }
-    const label = view.period === "year" ? format({ month: "short" }) : format({ day: "numeric" });
+    if (view.period === "year") {
+      const month = format({ month: "short" });
+      return columns.map((column, place) => under(place, month.format(column.start))).filter((entry) => entry.place % 2 === 0);
+    }
+    const label = format({ day: "numeric" });
     const last = columns.length - 1;
     return [0, 1, 2, 3, 4].map((step2) => Math.round(step2 * last / 4)).map((place) => under(place, label.format(columns[place].start)));
   }
@@ -4259,8 +4273,8 @@ var UtilityCostCard = class extends i4 {
     if (shows(config, "show_chart")) parts.push(CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT);
     if (shows(config, "show_bill")) {
       parts.push(LIST_HEIGHT);
-    } else if (shows(config, "show_legend") && (shows(config, "show_share") || shows(config, "show_chart"))) {
-      parts.push(LEGEND_HEIGHT2);
+    } else if (shows(config, "show_legend") && shows(config, "show_share") && !shows(config, "show_chart")) {
+      parts.push(LEGEND_HEIGHT);
     }
     return 2 * PADDING2 + parts.reduce((sum, part) => sum + part, 0) + GAP2 * (parts.length - 1);
   }
@@ -4312,6 +4326,9 @@ var UtilityCostCard = class extends i4 {
       return;
     }
     const scale2 = drawnScale(card);
+    const { share, reaches } = fitLegend(content.querySelector(".legend.inside"), content.querySelector(".bars"), scale2);
+    this.headroom = share;
+    this.reaches = reaches;
     const parts = [...content.children];
     const style = getComputedStyle(card);
     const needed = parts.reduce(
@@ -4697,11 +4714,11 @@ var UtilityCostCard = class extends i4 {
                     border-radius: 3px;
                 }
                 /* A legend is short, so the bars give way to it first, and it scrolls only when they are at their least. */
-                .held .legend {
+                .held .list.legend {
                     flex-shrink: 1;
-                    min-height: ${LEGEND_HEIGHT2}px;
+                    min-height: ${LEGEND_HEIGHT}px;
                 }
-                .held .content:has(.legend) .chart {
+                .held .content:has(.list.legend) .chart {
                     flex-shrink: 1000;
                 }
                 .chart > .plot {
@@ -4710,9 +4727,6 @@ var UtilityCostCard = class extends i4 {
                 }
                 .plot {
                     display: flex;
-                    /* Room for the scales' units, and for the top step's number. */
-                    padding-top: 14px;
-                    box-sizing: border-box;
                 }
                 .bars {
                     position: relative;
@@ -4736,26 +4750,19 @@ var UtilityCostCard = class extends i4 {
                     border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
-                .scale .number,
-                .scale .unit {
-                    position: absolute;
-                    left: 0;
-                    transform: translateY(50%);
+                /* A long name gives way to its amount, and the bars' popup has it whole. */
+                .bars .legend span {
+                    min-width: 0;
+                    max-width: 100%;
+                    white-space: nowrap;
                 }
-                .scale.rate .number {
-                    left: auto;
-                    right: 0;
+                .bars .legend span span {
+                    display: block;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
-                /* The units are over the bars' ends, in the room above the top line, clear of the steps' numbers. */
-                .scale .unit {
-                    top: -14px;
-                    left: 100%;
-                    right: auto;
-                    transform: none;
-                }
-                .scale.rate .unit {
-                    left: auto;
-                    right: 100%;
+                .legend span span {
+                    margin-right: 0.3em;
                 }
                 .column {
                     flex: 1 1 0;
@@ -5071,6 +5078,12 @@ __decorateClass([
 __decorateClass([
   r5()
 ], UtilityCostCard.prototype, "topped", 2);
+__decorateClass([
+  r5()
+], UtilityCostCard.prototype, "headroom", 2);
+__decorateClass([
+  r5()
+], UtilityCostCard.prototype, "reaches", 2);
 var px2 = (value) => Number.parseFloat(value) || 0;
 if (!customElements.get("utility-cost-card")) {
   console.info(

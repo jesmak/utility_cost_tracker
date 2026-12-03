@@ -21,7 +21,7 @@ import type { HomeAssistant } from "./hass";
 import { gridMinRows, heightCardSize, heightMode, heightStyle, validHeight } from "./height";
 import type { HeightConfig } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
-import { plotStyles, scaleRoom } from "./plot";
+import { LEGEND_SHARE, NUMBER_GAP, NUMBER_HEIGHT, fitLegend, numbersRoom, plotStyles } from "./plot";
 import { PARTS, PERIODS, clock, periodStart, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
@@ -34,8 +34,8 @@ const HOUR_MS = 3_600_000;
 /** A chart with more bars than this has a narrower gap between them. */
 const DENSE_FROM = 40;
 
-/** A bar's length in hours, roughly, which is close enough for a soft max. */
-const BAR_HOURS = { hour: 1, day: 24, week: 168 } as const;
+/** A bar's length in hours, a month's as the average, which is close enough for a soft max. */
+const BAR_HOURS = { hour: 1, day: 24, month: 730 } as const;
 
 const PADDING = 16;
 const GAP = 12;
@@ -209,6 +209,11 @@ export class UtilityCostCard extends LitElement {
         }
     }
 
+    /** The share of the chart's height the legend takes. */
+    @state() private headroom = 0;
+    /** Whether the legend reaches over the cost's numbers on the left, as it always does over the line's on the right. */
+    @state() private reaches = false;
+
     protected render(): TemplateResult | typeof nothing {
         if (!this.hass || !this.config) {
             return nothing;
@@ -223,15 +228,22 @@ export class UtilityCostCard extends LitElement {
         const view = this.view!;
         const config = this.config;
         const bill = shown(site, view.ledger, view.period, this.options());
+        const entries = !shows(config, "show_bill") && shows(config, "show_legend") ? this.legend(site, bill) : nothing;
+        const chart = shows(config, "show_chart") ? this.chart(site, view, bill, entries) : nothing;
         const full = shows(config, "show_periods") || shows(config, "show_earlier");
         return html`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
                 <div class="content">
                     ${full ? this.header(site, view, bill) : this.compact(site, view, bill)}
                     ${full && shows(config, "show_estimate") && this.boxed() ? this.estimate(site, view, bill) : nothing}
-                    ${shows(config, "show_share") ? this.share(site, bill) : nothing}
-                    ${shows(config, "show_chart") ? this.chart(site, view, bill) : nothing}
-                    ${shows(config, "show_bill") ? this.bill(site, bill) : shows(config, "show_legend") ? this.legend(site, bill) : nothing}
+                    ${shows(config, "show_share") ? this.share(site, bill) : nothing} ${chart}
+                    ${
+                        shows(config, "show_bill")
+                            ? this.bill(site, bill)
+                            : entries !== nothing && chart === nothing
+                              ? html`<div class="part list legend">${entries}</div>`
+                              : nothing
+                    }
                 </div>
             </ha-card>
         `;
@@ -636,7 +648,8 @@ export class UtilityCostCard extends LitElement {
         </div>`;
     }
 
-    private chart(site: Site, view: View, bill: Shown): TemplateResult | typeof nothing {
+    /** The bars and the line, with the legend's entries over them. */
+    private chart(site: Site, view: View, bill: Shown, entries: TemplateResult | typeof nothing): TemplateResult | typeof nothing {
         const part = PARTS[view.period];
         if (!view.columns || !part) {
             return nothing;
@@ -670,37 +683,46 @@ export class UtilityCostCard extends LitElement {
         const rateFloor = this.config?.consumption_soft_max ?? 0;
         const cost = twoSided(Math.max(top, costFloor), bottom);
         const above = cost.steps - cost.below;
-        const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)), steps: above };
+        const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)) };
+        // Under the legend the scales end as far over the bars and the line as it needs, if not at a step further up already.
+        const reach = Math.max(cost.step ? top / cost.step : 0, rate.step ? most / rate.step : 0);
+        const covered = entries === nothing ? 0 : this.headroom;
+        const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(covered, LEGEND_SHARE)));
+        const highest = Math.floor(steps + 1e-9) - cost.below;
         // In steps from zero, the highest first. The lowest is the chart's bottom edge, which has a line of its own.
-        const ticks = Array.from({ length: cost.steps }, (_, index) => above - index);
-        const at = (tick: number) => ((tick + cost.below) / cost.steps) * 100;
-        const costTop = cost.step * cost.steps || 1;
-        const rateTop = rate.step * rate.steps || 1;
+        const ticks = Array.from({ length: highest + cost.below }, (_, index) => highest - index);
+        const at = (tick: number) => ((tick + cost.below) / steps) * 100;
+        const costTop = cost.step * steps || 1;
+        const rateTop = rate.step * (steps - cost.below) || 1;
         const zero = at(0);
         const currency =
             new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency })
                 .formatToParts(0)
                 .find((piece) => piece.type === "currency")?.value ?? site.currency;
-        // The consumption has no steps under zero.
-        const numbers = (step: number, kind: string) =>
+        // Zero goes without saying, the first number says the unit, and the consumption has no steps under zero.
+        const numbers = (step: number, unit: string, kind: string) =>
             step
                 ? [...ticks, ...(kind === "cost" && cost.below ? [-cost.below] : [])]
-                      .filter((tick) => kind === "cost" || tick > 0)
-                      .map((tick) => ({ tick, text: this.number(tick * step, 0, decimals(step)) }))
+                      .filter((tick) => (kind === "cost" ? tick !== 0 : tick > 0))
+                      // One under the legend is left out, and the unit is said by the next.
+                      .filter((tick) => 100 - at(tick) >= covered * 100 || (kind === "cost" && !this.reaches))
+                      .map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` }))
                 : [];
-        const costNumbers = numbers(cost.step, "cost");
-        const rateNumbers = numbers(rate.step, "rate");
-        const room = (shown: { text: string }[]) => scaleRoom(shown.map((number) => number.text));
-        const side = (unit: string, shown: { tick: number; text: string }[], kind: string) =>
-            html`<div class="scale ${kind}" data-room=${room(shown)} aria-hidden="true">
-                <span class="unit">${unit}</span>
-                ${shown.map(({ tick, text }) => html`<span class="number" style="bottom: ${at(tick)}%">${text}</span>`)}
+        const costNumbers = numbers(cost.step, currency, "cost");
+        const rateNumbers = most > 0 ? numbers(rate.step, this.rateUnit(site), "rate") : [];
+        // Every number over zero, as those under it are never beside the legend.
+        const costRoom = cost.step
+            ? ticks.filter((tick) => tick > 0).map((tick) => this.number(tick * cost.step, decimals(cost.step)))
+            : [];
+        const side = (shown: { tick: number; text: string }[], kind: string) =>
+            html`<div class="numbers ${kind}" aria-hidden="true">
+                ${kind === "cost" ? html`<i data-room=${numbersRoom(costRoom, currency)}></i>` : nothing}
+                ${shown.map(({ tick, text }) => html`<span style="top: ${`min(${100 - at(tick)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${text}</span>`)}
             </div>`;
         const dense = columns.length > DENSE_FROM;
         const gap = dense ? 1 : 2;
         return html`<div class="part chart">
             <div class="plot">
-                ${side(currency, costNumbers, "cost")}
                 <div
                     class="bars ${dense ? "dense" : ""}"
                     role="group"
@@ -749,23 +771,21 @@ export class UtilityCostCard extends LitElement {
                               </svg>`
                             : nothing
                     }
+                    ${side(costNumbers, "cost")}${side(rateNumbers, "rate")}
+                    ${entries === nothing ? nothing : html`<div class="legend inside">${entries}</div>`}
                     ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered! / columns.length) : nothing}
                 </div>
-                ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : nothing}
             </div>
             <div class="axis-row">
-                <div class="room" data-room=${room(costNumbers)}></div>
                 <div class="axis">
-                    ${this.axis(view, part).map(
-                        (entry) =>
-                            // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width.
-                            html`<span
-                                style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
-                                >${entry.label}</span
-                            >`,
-                    )}
+                    ${this.axis(view, part).map((entry) => {
+                        // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width. A
+                        // label that would reach past the chart is nudged in, by its width as its characters make it.
+                        const middle = `(100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px`;
+                        const half = `${(entry.label.length * 0.55).toFixed(2)}ch`;
+                        return html`<span style="left: ${`clamp(${half}, ${middle}, 100% - ${half})`}">${entry.label}</span>`;
+                    })}
                 </div>
-                ${most > 0 ? html`<div class="room rate" data-room=${room(rateNumbers)}></div>` : nothing}
             </div>
             ${
                 Math.abs(fees) > 0.005
@@ -831,20 +851,20 @@ export class UtilityCostCard extends LitElement {
         this.hovered = index >= 0 && index < count ? index : undefined;
     }
 
-    /** Where a moment is along the bars, in bars from the left, as a year's first and last weeks are shorter than their bars. */
+    /** Where a moment is along the bars, in bars from the left, by its share of the bar it is in. */
     private across(columns: Column[], at: number): number {
         const index = columns.findIndex((column) => at < column.end);
         const column = columns[index];
         return column ? index + Math.max(at - column.start, 0) / (column.end - column.start) : columns.length;
     }
 
-    /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's week. */
+    /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's month. */
     private open(part: Period, start: number): void {
         const zone = this.zone();
-        const span = { hour: HOUR_MS, day: 24 * HOUR_MS, week: 7 * 24 * HOUR_MS }[part as "hour" | "day" | "week"];
+        const span = { hour: HOUR_MS, day: 24 * HOUR_MS, month: BAR_HOURS.month * HOUR_MS }[part as "hour" | "day" | "month"];
         this.hovered = undefined;
         this.picked = part;
-        // Rounded, as a day is an hour off its length when the clocks change.
+        // Rounded, as a day is an hour off its length when the clocks change, and a month up to some days.
         this.offset = Math.round((periodStart(part, start, zone) - periodStart(part, Date.now(), zone)) / span);
     }
 
@@ -917,7 +937,7 @@ export class UtilityCostCard extends LitElement {
         return site.elements.length > 1 || bill.elements.some((element) => element.element.id === REMOVED);
     }
 
-    /** Without the bill, the colours are told by a legend, when a bar or a chart shows them. */
+    /** The legend's entries. Without the bill they tell the colours, when a bar or a chart shows them. */
     private legend(site: Site, bill: Shown): TemplateResult | typeof nothing {
         if (!shows(this.config, "show_share") && !shows(this.config, "show_chart")) {
             return nothing;
@@ -929,12 +949,12 @@ export class UtilityCostCard extends LitElement {
         if (!entries.length) {
             return nothing;
         }
-        return html`<div class="part list legend">
-            ${entries.map(
-                (entry) =>
-                    html`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name} ${this.money(site, entry.value)}</span>`,
-            )}
-        </div>`;
+        return html`${entries.map(
+            (entry) =>
+                html`<span
+                    ><i class="dot" style="background: ${entry.color}"></i><span>${entry.name}</span> ${this.money(site, entry.value)}</span
+                >`,
+        )}`;
     }
 
     /** The period's name, what is said under it, and for a month a brief name for where the long one doesn't fit. */
@@ -979,20 +999,16 @@ export class UtilityCostCard extends LitElement {
             const time = (at: number) => clock(at, this.language(), this.zone());
             return `${time(column.start)}–${time(column.end)}`;
         }
-        if (part === "week") {
-            const short: Intl.DateTimeFormatOptions = { day: "numeric", month: "numeric" };
-            const week = this.text("card.week").replace(
-                "{number}",
-                String(weekNumber(periodStart("week", column.start, this.zone()), this.zone())),
-            );
-            return `${week}, ${date(column.start, short)}–${date(column.end - 1, short)}`;
+        if (part === "month") {
+            const month = date(column.start, { month: "long", year: "numeric" });
+            return month.charAt(0).toUpperCase() + month.slice(1);
         }
         return date(column.start, { weekday: "short", day: "numeric", month: "numeric" });
     }
 
     /**
      * A few labels under the bars, each with the place of the bar it is under: every sixth hour of a day, weekdays, days
-     * of a month, the months a year's weeks are in.
+     * of a month, every other month of a year.
      */
     private axis(view: View, part: Period): { place: number; label: string }[] {
         const columns = view.columns ?? [];
@@ -1011,7 +1027,11 @@ export class UtilityCostCard extends LitElement {
             const weekday = format({ weekday: "short" });
             return columns.map((column, place) => under(place, weekday.format(column.start)));
         }
-        const label = view.period === "year" ? format({ month: "short" }) : format({ day: "numeric" });
+        if (view.period === "year") {
+            const month = format({ month: "short" });
+            return columns.map((column, place) => under(place, month.format(column.start))).filter((entry) => entry.place % 2 === 0);
+        }
+        const label = format({ day: "numeric" });
         const last = columns.length - 1;
         return [0, 1, 2, 3, 4]
             .map((step) => Math.round((step * last) / 4))
@@ -1080,7 +1100,7 @@ export class UtilityCostCard extends LitElement {
         if (shows(config, "show_chart")) parts.push(CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT);
         if (shows(config, "show_bill")) {
             parts.push(LIST_HEIGHT);
-        } else if (shows(config, "show_legend") && (shows(config, "show_share") || shows(config, "show_chart"))) {
+        } else if (shows(config, "show_legend") && shows(config, "show_share") && !shows(config, "show_chart")) {
             parts.push(LEGEND_HEIGHT);
         }
         return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
@@ -1142,6 +1162,9 @@ export class UtilityCostCard extends LitElement {
         // Drawn sizes are unscaled, as the padding and border added to them are the layout's. A list that scrolls counts
         // for all of its content, and the chart for its own height, as it takes the spare room and gives way when held.
         const scale = drawnScale(card);
+        const { share, reaches } = fitLegend(content.querySelector(".legend.inside"), content.querySelector(".bars"), scale);
+        this.headroom = share;
+        this.reaches = reaches;
         const parts = [...content.children] as HTMLElement[];
         const style = getComputedStyle(card);
         const needed =
@@ -1541,11 +1564,11 @@ export class UtilityCostCard extends LitElement {
                     border-radius: 3px;
                 }
                 /* A legend is short, so the bars give way to it first, and it scrolls only when they are at their least. */
-                .held .legend {
+                .held .list.legend {
                     flex-shrink: 1;
                     min-height: ${LEGEND_HEIGHT}px;
                 }
-                .held .content:has(.legend) .chart {
+                .held .content:has(.list.legend) .chart {
                     flex-shrink: 1000;
                 }
                 .chart > .plot {
@@ -1554,9 +1577,6 @@ export class UtilityCostCard extends LitElement {
                 }
                 .plot {
                     display: flex;
-                    /* Room for the scales' units, and for the top step's number. */
-                    padding-top: 14px;
-                    box-sizing: border-box;
                 }
                 .bars {
                     position: relative;
@@ -1580,26 +1600,19 @@ export class UtilityCostCard extends LitElement {
                     border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
-                .scale .number,
-                .scale .unit {
-                    position: absolute;
-                    left: 0;
-                    transform: translateY(50%);
+                /* A long name gives way to its amount, and the bars' popup has it whole. */
+                .bars .legend span {
+                    min-width: 0;
+                    max-width: 100%;
+                    white-space: nowrap;
                 }
-                .scale.rate .number {
-                    left: auto;
-                    right: 0;
+                .bars .legend span span {
+                    display: block;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
-                /* The units are over the bars' ends, in the room above the top line, clear of the steps' numbers. */
-                .scale .unit {
-                    top: -14px;
-                    left: 100%;
-                    right: auto;
-                    transform: none;
-                }
-                .scale.rate .unit {
-                    left: auto;
-                    right: 100%;
+                .legend span span {
+                    margin-right: 0.3em;
                 }
                 .column {
                     flex: 1 1 0;

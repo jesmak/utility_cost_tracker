@@ -6,25 +6,14 @@ import { LitElement, css, html, nothing, svg } from "lit";
 import type { CSSResultGroup, PropertyValues, SVGTemplateResult, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
-import { DEFAULT_SCROLL_INDICATOR, DOMAIN, ICONS } from "./const";
-import { ScrollFade, fadeStyles, scrollIndicator, validScrollIndicator } from "./fade";
+import { DOMAIN, ICONS } from "./const";
 import type { HomeAssistant } from "./hass";
 import { gridMinRows, heightCardSize, heightStyle, validHeight } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
 import { clock, hourOf, periodStart, shift } from "./periods";
-import { plotStyles, scaleRoom } from "./plot";
+import { LEGEND_SHARE, NUMBER_GAP, NUMBER_HEIGHT, fitLegend, labelFits, numbersRoom, plotStyles } from "./plot";
 import "./price-editor";
-import {
-    PREDICTION_STARTS,
-    predictionStart,
-    COLOR_BY,
-    DEFAULT_HOURS_PAST,
-    SCOPES,
-    showsCharts,
-    showsPart,
-    showsSplit,
-    splitsBars,
-} from "./price-types";
+import { PREDICTION_STARTS, predictionStart, COLOR_BY, DEFAULT_HOURS_PAST, SCOPES, showsPart, showsSplit, splitsBars } from "./price-types";
 import type { Scope, UtilityPriceCardConfig } from "./price-types";
 import {
     predictedSlots,
@@ -66,14 +55,12 @@ const TOGGLE_HEIGHT = 28;
 const CURRENT_HEIGHT = 40;
 const SPLIT_HEIGHT = 18;
 const AXIS_HEIGHT = 18;
-const UNIT_HEIGHT = 14;
-const KNOWN_HEIGHT = 150;
+const KNOWN_HEIGHT = 135;
 const KNOWN_LEAST = 40;
-const AHEAD_HEIGHT = 90;
+const AHEAD_HEIGHT = 105;
 const AHEAD_LEAST = 36;
 const LABEL_HEIGHT = 18;
 const TILES_HEIGHT = 60;
-const LEGEND_HEIGHT = 20;
 /** The fewest bars drawn without a gap between them, as there is no room for one. */
 const DENSE_FROM = 150;
 
@@ -95,6 +82,8 @@ export class UtilityPriceCard extends LitElement {
     @state() private filled = 0;
     /** Held to a height that leaves a row or more over the parts, which then stay at the top. */
     @state() private topped = false;
+    /** The share of its chart's height the legend takes. */
+    @state() private headroom = 0;
 
     private timer?: number;
     private frame?: number;
@@ -107,15 +96,6 @@ export class UtilityPriceCard extends LitElement {
             this.pointed = undefined;
         }
     };
-
-    constructor() {
-        super();
-        new ScrollFade(
-            this,
-            () => (this.held() ? [...this.renderRoot.querySelectorAll<HTMLElement>(".legend")] : []),
-            () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR),
-        );
-    }
 
     public static getConfigElement(): HTMLElement {
         return document.createElement("utility-price-card-editor");
@@ -141,9 +121,6 @@ export class UtilityPriceCard extends LitElement {
         }
         if (!validRowStep(config)) {
             throw fail("invalid_row_step");
-        }
-        if (!validScrollIndicator(config)) {
-            throw fail("invalid_scroll_indicator");
         }
         if ([config.hours_past, config.hours_future].some((hours) => hours != null && !(Number.isFinite(hours) && hours >= 0))) {
             throw fail("invalid_hours");
@@ -277,10 +254,10 @@ export class UtilityPriceCard extends LitElement {
         const further = match && boundary !== undefined ? matched(prices, aheadFrom, boundary) : [];
         const miss = predictions.length || further.length ? meanMiss(prices, from, Math.max(to, boundary ?? to)) : undefined;
         const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : undefined;
-        const room = [
-            ...(charted ? this.scale(prices, shown, predictions).numbers : []),
-            ...(ahead.length ? this.scale(prices, ahead, further).numbers : []),
-        ];
+        // The first chart has the legend, which tells the colours of both.
+        const legend = showsPart(config, "show_price_legend")
+            ? this.legend(prices, (charted && predictions.length > 0) || further.length > 0, price)
+            : nothing;
         const name = config.title || site.name;
         return html`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
@@ -344,7 +321,7 @@ export class UtilityPriceCard extends LitElement {
                               </div>`
                             : nothing
                     }
-                    ${charted ? this.chart("known", site, prices, shown, predictions, from, to, digits, room) : nothing}
+                    ${charted ? this.chart("known", site, prices, shown, predictions, from, to, digits, legend) : nothing}
                     ${
                         ended
                             ? html`<div class="part ended">
@@ -369,12 +346,7 @@ export class UtilityPriceCard extends LitElement {
                               </div>`
                             : nothing
                     }
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1)!.end, digits, room, boundary) : nothing}
-                    ${
-                        showsPart(config, "show_price_legend") && (charted || ahead.length)
-                            ? this.legend(site, prices, (charted && predictions.length > 0) || further.length > 0, price)
-                            : nothing
-                    }
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1)!.end, digits, charted ? nothing : legend, boundary) : nothing}
                 </div>
             </ha-card>
         `;
@@ -409,19 +381,21 @@ export class UtilityPriceCard extends LitElement {
         </div>`;
     }
 
-    /** A chart's scale of round steps, and its numbers as they are written. */
-    private scale(prices: Prices, slots: Slot[], predictions: Prediction[]) {
+    /** A chart's scale of round steps. */
+    private scale(prices: Prices, slots: Slot[], predictions: Prediction[], legend: boolean) {
         const high = (slot: Slot) => Math.max(slot.total, this.stack(prices, slot).up);
         const low = (slot: Slot) => Math.min(slot.total, -this.stack(prices, slot).down);
         const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
         const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
         // The scale ends under zero where the prices do, as a whole step for a dip would take its room from the rest.
         const step = niceUp((top + bottom) / 3);
-        const above = step ? Math.ceil(top / step - 1e-9) : 0;
+        // Under the legend it ends as far over the prices as the legend needs, if not at a step further up already.
+        const clear = legend ? (top + bottom) / (1 - Math.min(this.headroom, LEGEND_SHARE)) - bottom : 0;
+        const end = Math.max(step ? Math.ceil(top / step - 1e-9) * step : 0, clear);
+        const above = step ? Math.floor(end / step + 1e-9) : 0;
         const below = step ? Math.floor(bottom / step + 1e-9) : 0;
         const ticks = Array.from({ length: above + below + 1 }, (_, index) => above - index);
-        const numbers = ticks.map((tick) => this.number(tick * step, 0, decimals(step)));
-        return { step, above, bottom, ticks, numbers };
+        return { step, end, bottom, ticks };
     }
 
     private chart(
@@ -433,14 +407,15 @@ export class UtilityPriceCard extends LitElement {
         from: number,
         to: number,
         digits: number,
-        /** Both charts' numbers, so the two start at the same place. */
-        room: string[],
+        legend: TemplateResult | typeof nothing,
         /** Where the known prices at the prediction's start end. */
         boundary?: number,
     ): TemplateResult {
-        const { step, above, bottom, ticks, numbers } = this.scale(prices, slots, predictions);
-        const span = above * step + bottom || 1;
-        const place = (value: number) => ((above * step - value) / span) * 100;
+        const { step, end, bottom, ticks } = this.scale(prices, slots, predictions, legend !== nothing);
+        // Zero goes without saying, and the first number says the unit.
+        const numbers = step ? ticks.filter((tick) => tick !== 0) : [];
+        const span = end + bottom || 1;
+        const place = (value: number) => ((end - value) / span) * 100;
         const edge = (tick: number) => place(tick * step) < 0.01 || place(tick * step) > 99.99;
         const across = (at: number) => ((at - from) / (to - from)) * 1000;
         const gap = slots.length < DENSE_FROM ? 0.16 : 0;
@@ -459,12 +434,6 @@ export class UtilityPriceCard extends LitElement {
                     : nothing
             }
             <div class="frame">
-                <div class="scale" data-room=${scaleRoom(room)} aria-hidden="true">
-                    <span class="unit">${site.price_unit}</span>
-                    <div class="numbers">
-                        ${step ? ticks.map((tick, index) => html`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step)}%">${numbers[index]}</span>`) : nothing}
-                    </div>
-                </div>
                 <div
                     class="plot"
                     role="img"
@@ -510,13 +479,24 @@ export class UtilityPriceCard extends LitElement {
                                 : nothing
                         }
                     </svg>
+                    <div class="numbers" aria-hidden="true">
+                        <i
+                            data-room=${numbersRoom(
+                                numbers.map((tick) => this.number(tick * step, decimals(step))),
+                                site.price_unit,
+                            )}
+                        ></i>
+                        ${numbers.map((tick, index) => html`<span style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? nothing : ` ${site.price_unit}`}</span>`)}
+                    </div>
                     ${pointed ? this.tip(name === "ahead" && pointed.start >= (boundary ?? from) ? "ahead" : "known", prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1000) : nothing}
                 </div>
+                ${legend}
             </div>
             <div class="axis-row" aria-hidden="true">
-                <div class="room" data-room=${scaleRoom(room)}></div>
                 <div class="axis">
-                    ${this.axis(from, to).map((tick) => html`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
+                    ${this.axis(from, to)
+                        .filter((tick) => labelFits(across(tick.at) / 1000, tick.label))
+                        .map((tick) => html`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
                 </div>
             </div>
         </div>`;
@@ -655,20 +635,20 @@ export class UtilityPriceCard extends LitElement {
         </div>`;
     }
 
-    private legend(site: Site, prices: Prices, predicted: boolean, price: (value: number) => string): TemplateResult | typeof nothing {
+    private legend(prices: Prices, predicted: boolean, price: (value: number) => string): TemplateResult | typeof nothing {
         const entries: { color: string; name: string }[] = [];
         if (this.config?.color_by === "thresholds") {
             const sorted = sortedThresholds(this.config.thresholds);
             if (sorted.length > 1) {
-                // A limit that is a whole number is written as one, and the unit is said once.
+                // A limit that is a whole number is written as one. The unit is over the scale.
                 const limit = (value: number) => (Number.isInteger(value) ? this.number(value, 0) : price(value));
                 sorted.forEach((threshold, index) => {
                     const next = sorted[index + 1]?.value;
                     const name =
                         index === 0
-                            ? this.text("card.below").replace("{value}", limit(next!))
+                            ? `< ${limit(next!)}`
                             : next === undefined
-                              ? this.text("card.above").replace("{value}", `${limit(threshold.value)} ${site.price_unit}`)
+                              ? `≥ ${limit(threshold.value)}`
                               : `${limit(threshold.value)}–${limit(next)}`;
                     entries.push({ color: thresholdColor(sorted, threshold.value), name });
                 });
@@ -690,9 +670,9 @@ export class UtilityPriceCard extends LitElement {
         if (!entries.length && !predicted) {
             return nothing;
         }
-        return html`<div class="part legend">
+        return html`<div class="legend inside">
             ${entries.map((entry) => html`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name}</span>`)}
-            ${predicted ? html`<span><i class="dash"></i>${this.text("card.predicted")}</span>` : nothing}
+            ${predicted ? html`<span><i class="dash"></i>${this.text("card.predicted_legend")}</span>` : nothing}
         </div>`;
     }
 
@@ -817,13 +797,12 @@ export class UtilityPriceCard extends LitElement {
         const config = this.config;
         const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsSplit(config) ? SPLIT_HEIGHT : 0);
         const parts = [HEADER_HEIGHT];
-        if (showsPart(config, "show_chart")) parts.push(UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT);
+        if (showsPart(config, "show_chart")) parts.push(KNOWN_LEAST + AXIS_HEIGHT);
         if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
         if (current) parts.push(current);
         if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
         if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
-        if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
-        if (showsPart(config, "show_price_legend") && showsCharts(config)) parts.push(LEGEND_HEIGHT);
+        if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
         return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + HELD_GAP * (parts.length - 1);
     }
 
@@ -858,14 +837,14 @@ export class UtilityPriceCard extends LitElement {
         // Drawn sizes are unscaled, as the padding and border added to them are the layout's. The charts count for their
         // own heights, as they take the spare room and give way when held.
         const scale = drawnScale(card);
+        const legend = content.querySelector<HTMLElement>(".legend");
+        this.headroom = fitLegend(legend, legend?.parentElement?.querySelector<HTMLElement>(".plot") ?? null, scale, true).share;
         const parts = [...content.children] as HTMLElement[];
         const style = getComputedStyle(card);
         const heights = parts.map((part) =>
             part.classList.contains("chart")
-                ? UNIT_HEIGHT + AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT)
-                : part.classList.contains("legend")
-                  ? part.scrollHeight
-                  : part.getBoundingClientRect().height / scale,
+                ? AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT)
+                : part.getBoundingClientRect().height / scale,
         );
         const needed =
             heights.reduce((sum, height) => sum + height, 0) +
@@ -893,7 +872,6 @@ export class UtilityPriceCard extends LitElement {
 
     public static get styles(): CSSResultGroup {
         return [
-            fadeStyles,
             plotStyles,
             css`
                 ha-card {
@@ -911,7 +889,7 @@ export class UtilityPriceCard extends LitElement {
                     padding: ${PADDING}px;
                     box-sizing: border-box;
                 }
-                /* Held lower than its parts, the card draws its charts lower, and scrolls its legend. */
+                /* Held lower than its parts, the card draws its charts lower. */
                 .held .content {
                     gap: ${HELD_GAP}px;
                     flex: 1 1 auto;
@@ -1062,41 +1040,18 @@ export class UtilityPriceCard extends LitElement {
                 .chart {
                     display: flex;
                     flex-direction: column;
-                    flex: 5 1 ${UNIT_HEIGHT + KNOWN_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT}px;
+                    flex: 1 1 ${KNOWN_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${KNOWN_LEAST + AXIS_HEIGHT}px;
                 }
                 .chart.ahead {
-                    flex: 3 1 ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
+                    flex: 1 1 ${LABEL_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
                 }
                 .frame {
                     flex: 1 1 0;
                     min-height: 0;
+                    position: relative;
                     display: flex;
-                    padding-top: ${UNIT_HEIGHT}px;
-                }
-                /* A low chart has no room for every step's number. */
-                .numbers {
-                    position: absolute;
-                    inset: 0;
-                    container-type: size;
-                }
-                @container (max-height: 56px) {
-                    .numbers .minor {
-                        display: none;
-                    }
-                }
-                .numbers span {
-                    position: absolute;
-                    left: 0;
-                    transform: translateY(-50%);
-                }
-                .scale .unit {
-                    position: absolute;
-                    top: -14px;
-                    left: 100%;
-                    right: auto;
-                    transform: none;
                 }
                 .plot {
                     position: relative;
@@ -1245,33 +1200,18 @@ export class UtilityPriceCard extends LitElement {
                     height: 7px;
                     border-radius: 2px;
                 }
-                .legend {
-                    display: flex;
-                    flex-wrap: wrap;
-                    column-gap: 14px;
-                    font-size: 12px;
-                    line-height: ${LEGEND_HEIGHT}px;
-                    color: var(--secondary-text-color);
-                }
-                .held .legend {
-                    flex: 0 1 auto;
-                    min-height: ${LEGEND_HEIGHT}px;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    scrollbar-gutter: stable;
+                .legend.inside {
+                    /* Beside the plot rather than in it, so its edge counts too. */
+                    top: ${NUMBER_GAP + 1}px;
+                    right: ${NUMBER_GAP + 1}px;
                 }
                 .legend .dot {
-                    display: inline-block;
                     width: 10px;
                     height: 10px;
                     border-radius: 3px;
-                    margin-right: 6px;
                 }
                 .dash {
-                    display: inline-block;
                     width: 14px;
-                    margin-right: 6px;
-                    vertical-align: middle;
                     border-top: 1.5px dashed var(--utility-price-predicted-color, var(--primary-text-color));
                 }
             `,

@@ -120,15 +120,14 @@ describe("the period shown", () => {
         expect(view.columns!.some((column) => column.current || column.future)).toBe(false);
     });
 
-    it("a year is drawn by its weeks, the first and the last cut at the year's ends", async () => {
+    it("a year is drawn by its months, a month long on the day the clocks change too", async () => {
         const view = await load(recorder(RATES).hass, "year", 0, { chart: true, previous: false }, { ...site(), periods: {} });
         const columns = view.columns!;
-        // 2026 begins on a Thursday and ends on one.
-        expect(columns).toHaveLength(53);
-        expect(columns[0].end - columns[0].start).toBe(4 * 24 * HOUR);
+        expect(columns).toHaveLength(12);
         expect(columns.at(-1)!.end).toBe(at("2026-12-31T22:00:00Z"));
-        const october = columns.find((column) => column.start === at("2026-10-04T21:00:00Z"))!;
-        expect(october.ledger.items.spot.amount).toBeCloseTo(0.1 * 7 * 24);
+        // Summer time ends in October.
+        const october = columns.find((column) => column.start === at("2026-09-30T21:00:00Z"))!;
+        expect(october.end - october.start).toBe((31 * 24 + 1) * HOUR);
         expect(columns.reduce((sum, column) => sum + column.ledger.items.spot.amount, 0)).toBeCloseTo(((NOW - SINCE) / HOUR) * 0.1);
         // The year isn't a period this site follows, so its total is the statistics and the hour not yet written.
         expect(view.ledger.items.spot.amount).toBeCloseTo(((NOW - SINCE) / HOUR) * 0.1);

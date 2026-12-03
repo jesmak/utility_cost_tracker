@@ -99,7 +99,10 @@ const text = (element: Element, selector: string) => element.shadowRoot!.querySe
 /** Each matching row as its cells' texts, joined by a space. */
 const rows = (element: Element, selector: string) =>
     [...element.shadowRoot!.querySelectorAll(selector)].map((row) =>
-        [...row.children].map((cell) => cell.textContent?.replace(/\s+/g, " ").trim()).join(" "),
+        [...row.children]
+            .filter((cell) => !cell.hasAttribute("data-room"))
+            .map((cell) => cell.textContent?.replace(/\s+/g, " ").trim())
+            .join(" "),
     );
 const all = (element: Element, selector: string) => [...element.shadowRoot!.querySelectorAll<HTMLElement>(selector)];
 
@@ -179,7 +182,7 @@ describe("the card", () => {
         expect(all(element, ".value small > span").map((part) => part.textContent)).toEqual(["avg. 19.83 c/kWh", "now 17.00 c/kWh"]);
         expect(all(element, ".guess")).toEqual([]);
         expect(all(element, ".share i")).toHaveLength(3);
-        expect(all(element, ".legend span").map((entry) => entry.textContent?.replace(/\s+/g, " ").trim())).toEqual([
+        expect(all(element, ".legend > span").map((entry) => entry.textContent?.replace(/\s+/g, " ").trim())).toEqual([
             "Energy €77.81",
             "Spot price €74.05",
             "Transfer €37.65",
@@ -271,8 +274,8 @@ describe("the card", () => {
             await settled(element);
             return element;
         };
-        const low = await held(7);
-        expect(low.getGridOptions().min_rows).toBe(7);
+        const low = await held(6);
+        expect(low.getGridOptions().min_rows).toBe(6);
         expect(all(low, ".estimate")).toHaveLength(0);
         expect(text(low, ".estimate-line")).toMatch(/^Estimate for the whole period €/);
         const high = await held(8);
@@ -318,36 +321,92 @@ describe("the card", () => {
         // Half a thousandth of a kWh in the month's first day, on a site whose bars are all empty.
         const answers = consumed(0.024);
         const element = await card({ show_estimate: false }, answers);
-        expect(rows(element, ".scale.rate")).toEqual(["kW 0.001 0.0005"]);
+        expect(rows(element, ".numbers.rate")).toEqual(["0.0010 kW 0.0005"]);
     });
 
     it("has the line's scale per hour, with an energy's hours cancelled out into a power", async () => {
-        const scale = async (unit: string) => rows(await card({ show_estimate: false }, consumed(4.8, unit)), ".scale.rate")[0];
-        expect(await scale("MWh")).toMatch(/^MW /);
-        expect(await scale("m³")).toMatch(/^m³\/h /);
+        const scale = async (unit: string) => rows(await card({ show_estimate: false }, consumed(4.8, unit)), ".numbers.rate")[0];
+        expect(await scale("MWh")).toMatch(/^[\d.]+ MW /);
+        expect(await scale("m³")).toMatch(/^[\d.]+ m³\/h /);
+    });
+
+    it("has the legend over the chart, and under the share bar without one", async () => {
+        const over = await card({ show_bill: false, show_share: true });
+        expect(all(over, ".chart .legend.inside")).toHaveLength(1);
+        expect(all(over, ".legend")).toHaveLength(1);
+        const under = await card({ show_bill: false, show_share: true, show_chart: false });
+        expect(all(under, ".list.legend")).toHaveLength(1);
+        expect(all(under, ".legend.inside")).toHaveLength(0);
+    });
+
+    it("leaves room for the legend over the line, on both scales", async () => {
+        const mocks = [
+            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18),
+            vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120),
+            vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300),
+        ];
+        try {
+            const element = await card({ show_estimate: false, show_bill: false }, consumed(4.8));
+            // At the chart's top without the legend, and a fifth lower with it.
+            await vi.waitFor(() =>
+                expect(element.shadowRoot!.querySelector(".usage-line polyline")!.getAttribute("points")).toBe("0.500,20.00"),
+            );
+        } finally {
+            mocks.forEach((mock) => mock.mockRestore());
+        }
+    });
+
+    it("leaves out a number under the legend on its side alone, and says the unit on the next", async () => {
+        const mocks = [
+            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18),
+            vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120),
+            vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300),
+            // The numbers' width, to which their gaps add 6 px.
+            vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(50),
+        ];
+        // Where the legend starts.
+        const left = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockReturnValue(57);
+        const scales = async () => {
+            const config = { show_estimate: false, show_bill: false, cost_soft_max: 0.5, consumption_soft_max: 1 };
+            const element = await card(config, consumed(4.8));
+            await vi.waitFor(() => expect(rows(element, ".numbers.rate")).toEqual(["1.0 kW 0.5"]));
+            // The unseen copy has them all whatever is left out, or the measuring would go back and forth.
+            expect(all(element, ".numbers.cost [data-room]")[0].dataset.room).toBe("15 €\n10 €\n5 €");
+            return rows(element, ".numbers.cost");
+        };
+        try {
+            expect(await scales()).toEqual(["15 € 10 5"]);
+            left.mockReturnValue(55);
+            expect(await scales()).toEqual(["10 € 5"]);
+        } finally {
+            [...mocks, left].forEach((mock) => mock.mockRestore());
+        }
     });
 
     it("has each axis label centred under the bar it names", async () => {
         const element = await card({ show_estimate: false });
-        // November has 30 bars, labelled under the 1st, 8th, 16th, 23rd and 30th.
+        // November has 30 bars, labelled under the 1st, 8th, 16th, 23rd and 30th, with the ends kept within the chart.
         const month = all(element, ".axis span").map((label) => [label.textContent?.trim(), label.getAttribute("style")]);
-        const at = (share: string) => `left: calc((100% + 2px) * ${share} - 1px)`;
+        const at = (share: string, label: string) => {
+            const half = `${(label.length * 0.55).toFixed(2)}ch`;
+            return `left: clamp(${half}, (100% + 2px) * ${share} - 1px, 100% - ${half})`;
+        };
         expect(month).toEqual([
-            ["1", at("0.0167")],
-            ["8", at("0.2500")],
-            ["16", at("0.5167")],
-            ["23", at("0.7500")],
-            ["30", at("0.9833")],
+            ["1", at("0.0167", "1")],
+            ["8", at("0.2500", "8")],
+            ["16", at("0.5167", "16")],
+            ["23", at("0.7500", "23")],
+            ["30", at("0.9833", "30")],
         ]);
         all(element, ".periods button")[0].click();
         await settled(element);
         const day = all(element, ".axis span").map((label) => [label.textContent?.trim(), label.getAttribute("style")]);
         expect(day).toEqual([
-            ["0", at("0.0208")],
-            ["6", at("0.2708")],
-            ["12", at("0.5208")],
-            ["18", at("0.7708")],
-            ["23", at("0.9792")],
+            ["0", at("0.0208", "0")],
+            ["6", at("0.2708", "6")],
+            ["12", at("0.5208", "12")],
+            ["18", at("0.7708", "18")],
+            ["23", at("0.9792", "23")],
         ]);
     });
 
@@ -389,8 +448,8 @@ describe("the card", () => {
         const points = element.shadowRoot!.querySelector(".usage-line polyline")!.getAttribute("points")!.split(" ");
         expect(points).toEqual(["0.500,0.00"]);
         // The scale has two steps when nothing has cost anything, and the line's follows it.
-        expect(rows(element, ".scale.rate")).toEqual(["kW 0.2 0.1"]);
-        expect(text(element, ".scale.cost")).toBe("€");
+        expect(rows(element, ".numbers.rate")).toEqual(["0.2 kW 0.1"]);
+        expect(text(element, ".numbers.cost")).toBe("");
         expect(all(await card({ show_estimate: false, show_usage: false }), ".usage-line")).toHaveLength(0);
     });
 
@@ -399,15 +458,15 @@ describe("the card", () => {
         const used = consumed(4.8);
         const scales = async (config: Record<string, unknown>) => {
             const element = await card({ show_estimate: false, ...config }, used);
-            return [...rows(element, ".scale.cost"), ...rows(element, ".scale.rate")];
+            return [...rows(element, ".numbers.cost"), ...rows(element, ".numbers.rate")];
         };
         // Under what was used, it changes nothing.
-        expect(await scales({ consumption_soft_max: 0.1 })).toEqual(["€", "kW 0.2 0.1"]);
-        expect(await scales({ consumption_soft_max: 1 })).toEqual(["€", "kW 1 0.5"]);
+        expect(await scales({ consumption_soft_max: 0.1 })).toEqual(["", "0.2 kW 0.1"]);
+        expect(await scales({ consumption_soft_max: 1 })).toEqual(["", "1.0 kW 0.5"]);
         // A month's bars are days, so 0.5 an hour is 12 a bar, in three steps of 5, which the line's scale shares.
-        expect(await scales({ cost_soft_max: 0.5, consumption_soft_max: 1 })).toEqual(["€ 15 10 5", "kW 1.5 1 0.5"]);
-        // A day's bars are hours, so 0.5 a bar. A year's are weeks, so 84 a bar, in two steps of 50.
-        expect((await scales({ cost_soft_max: 0.5, period: "day" }))[0]).toBe("€ 0.6 0.4 0.2");
+        expect(await scales({ cost_soft_max: 0.5, consumption_soft_max: 1 })).toEqual(["15 € 10 5", "1.5 kW 1.0 0.5"]);
+        // A day's bars are hours, so 0.5 a bar. A year's are months, so 365 a bar, in two steps of 200.
+        expect((await scales({ cost_soft_max: 0.5, period: "day" }))[0]).toBe("0.6 € 0.4 0.2");
         const yearly: HomeAssistant = {
             ...used,
             callWS: async <T>(message: Record<string, unknown>) => {
@@ -420,7 +479,7 @@ describe("the card", () => {
             },
         };
         const year = await card({ show_estimate: false, cost_soft_max: 0.5, period: "year" }, yearly);
-        expect(rows(year, ".scale.cost")).toEqual(["€ 100 50"]);
+        expect(rows(year, ".numbers.cost")).toEqual(["400 € 200"]);
     });
 
     it("keeps a bar's amount in the decimals of what it cost, whatever the soft max", async () => {

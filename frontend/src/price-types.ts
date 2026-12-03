@@ -1,4 +1,3 @@
-import type { ScrollIndicatorConfig } from "./fade";
 import type { LovelaceCardConfig } from "./hass";
 import type { Threshold } from "./prices";
 import type { RowStepConfig } from "./rows";
@@ -30,8 +29,7 @@ export const PREDICTION_STARTS: PredictionStart[] = ["known_end", "now", "chart_
 
 export const DEFAULT_HOURS_PAST = 6;
 
-export interface UtilityPriceCardConfig
-    extends LovelaceCardConfig, RowStepConfig, ScrollIndicatorConfig, Partial<Record<PricePart, boolean>> {
+export interface UtilityPriceCardConfig extends LovelaceCardConfig, RowStepConfig, Partial<Record<PricePart, boolean>> {
     /** The site's config entry. */
     site?: string;
     title?: string;

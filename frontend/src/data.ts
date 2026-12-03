@@ -318,8 +318,7 @@ export async function loadView(
     }
     if (wants.chart && part) {
         view.columns = [];
-        // A year's first and last weeks are cut at the year's ends, so the bars add up to the year.
-        const next = (start: number) => Math.min(shift(part, periodStart(part, start, zone), 1, zone), to);
+        const next = (start: number) => shift(part, start, 1, zone);
         for (let start = from; start < to; start = next(start)) {
             const end = next(start);
             const column: Column = {

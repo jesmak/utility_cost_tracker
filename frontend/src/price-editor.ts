@@ -3,9 +3,8 @@ import { LitElement, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
-import { DEFAULT_SCROLL_INDICATOR, DOMAIN, ELEMENT_COLOR_NAMES, INCOME_COLOR_NAME } from "./const";
+import { DOMAIN, ELEMENT_COLOR_NAMES, INCOME_COLOR_NAME } from "./const";
 import { colorPlace, sells } from "./cost";
-import { scrollIndicatorData, scrollIndicatorSchema, tidyScrollIndicator } from "./fade";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
 import {
@@ -149,7 +148,6 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
                 ]
               : []),
         ...rowStepSchema(config, text),
-        ...scrollIndicatorSchema(text),
     ];
 }
 
@@ -177,7 +175,7 @@ export class UtilityPriceCardEditor extends LitElement {
         return html`
             <ha-form
                 .hass=${this.hass}
-                .data=${{ ...DEFAULTS, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR), prediction_start: predictionStart(this.config) }}
+                .data=${{ ...DEFAULTS, ...rowStepData(this.config), prediction_start: predictionStart(this.config) }}
                 .schema=${schema(this.site, this.config, (key) => this.text(key))}
                 .computeLabel=${(entry: SchemaEntry) => entry.label ?? this.text(`editor.${entry.name}`)}
                 .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
@@ -210,7 +208,7 @@ export class UtilityPriceCardEditor extends LitElement {
     }
 
     private valueChanged(event: CustomEvent<{ value: UtilityPriceCardConfig }>): void {
-        const config: UtilityPriceCardConfig = tidyScrollIndicator(tidyRowStep(event.detail.value), DEFAULT_SCROLL_INDICATOR);
+        const config: UtilityPriceCardConfig = tidyRowStep(event.detail.value);
         if (config.site !== this.config.site) {
             // Another site's elements have other ids.
             delete config.colors;

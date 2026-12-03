@@ -75,7 +75,7 @@ describe("the price card", () => {
             "Average21.50 c/kWh",
             "Most expensive28.00 c/kWhFri 1:00 AM",
         ]);
-        expect(text(card, ".legend")).toContain("Predicted");
+        expect(text(card, ".legend")).toContain("prediction");
     });
 
     it("keeps the leading zero of a 24-hour clock", async () => {
@@ -99,7 +99,7 @@ describe("the price card", () => {
         }
         const without = await show({}, () => ({ ...rows(), ahead: [], predicted: [] }));
         expect(all(without, ".ahead, .predicted, .line")).toHaveLength(0);
-        expect(text(without, ".legend")).not.toContain("Predicted");
+        expect(text(without, ".legend")).not.toContain("prediction");
     });
 
     it("colours whole bars by the thresholds, or splits them in shades of one", async () => {
@@ -110,7 +110,7 @@ describe("the price card", () => {
         const whole = await show({ color_by: "thresholds", thresholds });
         expect(all(whole, ".known g rect")).toHaveLength(20);
         expect(all(whole, ".known g rect").at(-1)?.getAttribute("style")).toContain("--red-color");
-        expect(text(whole, ".legend")).toMatch(/under 20\s*20 c\/kWh or more/);
+        expect(text(whole, ".legend")).toMatch(/^< 20 ?≥ 20 ?prediction$/);
         const split = await show({ color_by: "thresholds", thresholds, split_thresholds: true });
         expect(all(split, ".known g rect")).toHaveLength(40);
         expect(all(split, ".known g rect")[0].getAttribute("style")).toContain("color-mix");
@@ -134,7 +134,7 @@ describe("the price card", () => {
         // At 12 for the energy, the total 17 has no say.
         expect(colors("g:nth-of-type(8)")[1]).toContain("--green-color");
         expect(colors("g:nth-of-type(9)")[1]).toContain("--red-color");
-        expect(text(card, ".legend")).toContain("under 12");
+        expect(text(card, ".legend")).toContain("< 12");
         // The energy's own 10, 16.5 on average, and 23.
         expect(all(card, ".tile").map((tile) => tile.getAttribute("style"))).toEqual([
             "--tint: var(--green-color)",
@@ -207,10 +207,38 @@ describe("the price card", () => {
         const predicted = await show({ show_chart: false });
         expect(all(predicted, ".known")).toHaveLength(0);
         expect(all(predicted, ".ahead")).toHaveLength(1);
-        expect(text(predicted, ".legend")).not.toContain("Predicted");
+        expect(text(predicted, ".legend")).not.toContain("prediction");
         expect(all(await show({ show_chart: false, show_prediction: false }), ".chart, .legend")).toHaveLength(0);
         // Without a prediction to draw, too.
         expect(all(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".chart, .legend")).toHaveLength(0);
+    });
+
+    it("has the legend on the first chart, whose scale leaves room for it over the bars", async () => {
+        const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18);
+        const plot = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120);
+        const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+        try {
+            const highest = (card: UtilityPriceCard, chart: string) =>
+                Math.min(...all(card, `${chart} g rect`).map((rect) => Number(rect.getAttribute("y"))));
+            // 30 at the most in both charts, where their scales would end.
+            const card = await show({ show_match: false }, () => rows(() => 25));
+            expect(all(card, ".known .legend")).toHaveLength(1);
+            expect(all(card, ".ahead .legend")).toHaveLength(0);
+            await vi.waitFor(() => expect(highest(card, ".known")).toBeCloseTo(20));
+            expect(highest(card, ".ahead")).toBeCloseTo(0);
+            const alone = await show({ show_chart: false }, () => rows(() => 25));
+            expect(all(alone, ".ahead .legend")).toHaveLength(1);
+        } finally {
+            height.mockRestore();
+            plot.mockRestore();
+            width.mockRestore();
+        }
+    });
+
+    it("leaves out an hour whose label would reach past the chart", async () => {
+        // The chart starts at 6 AM and ends at 2 AM, with an hour every third.
+        const labels = (card: UtilityPriceCard) => all(card, ".known .axis span").map((label) => label.textContent?.replace(/\s/g, " "));
+        expect(labels(await show())).toEqual(["9 AM", "12 PM", "3 PM", "6 PM", "9 PM", "Fri"]);
     });
 
     it("splits the current price only as the bars are", async () => {

@@ -289,7 +289,7 @@ the card is inside, even in a sections view.
 | `show_bill`            | boolean | The bill, with the elements, their items, the tax and the total. Without it, a legend tells the colours of the chart and the share bar, unless `show_legend` is off                                                                                                                                                        | `true`                                                                          |
 | `show_legend`          | boolean | The legend shown when the bill is off                                                                                                                                                                                                                                                                                      | `true`                                                                          |
 | `consumption_soft_max` | number  | The least the consumption line's scale reaches, per hour in the line's unit, such as kW for energy in kWh. Higher use grows the scale as usual, so a site that uses very little doesn't fill the chart with small changes                                                                                                  |                                                                                 |
-| `cost_soft_max`        | number  | The least the cost scale reaches, per hour in the currency. A day's chart has a bar per hour, a week's and a month's a bar per day and a year's a bar per week. A bar an hour long gets this as it is, a day long 24 times this and a week long 168 times. Higher costs grow the scale as usual                            |                                                                                 |
+| `cost_soft_max`        | number  | The least the cost scale reaches, per hour in the currency. A day's chart has a bar per hour, a week's and a month's a bar per day and a year's a bar per month. A bar an hour long gets this as it is, a day long 24 times this and a month long 730 times. Higher costs grow the scale as usual                          |                                                                                 |
 | `tax`                  | string  | How tax is shown. `included` has it in every amount, `separate` shows amounts before tax and the tax on a row of its own, `none` leaves it out, the total included                                                                                                                                                         | `included`                                                                      |
 | `positive`             | string  | On a site with [income](#income), which side counts up, `costs` or `income`. The other side is subtracted from the total and drawn under zero in the chart. The editor offers it only on a site with income                                                                                                                | `income` on an electricity production site, otherwise `costs`                   |
 | `lines`                | string  | Which items the bill lists under their elements, `all`, only the `picked` ones, or `none`                                                                                                                                                                                                                                  | `all`                                                                           |
@@ -345,12 +345,11 @@ with the one before it instead.
 
 ### The chart
 
-A day is drawn by its hours, a week and a month by their days and a year by its weeks, each bar stacked by element.
-A year's first and last weeks are cut at the year's ends. On a site with [income](#income), the side that counts up
-is stacked over zero and the other under it, with a mark at each bar's net. The bar under way is marked on the
-baseline. The cost's scale is on the left. An hour has no chart. A
-fixed fee belongs to no single hour or day, so a fee of a period longer than a bar's is left out of the bars, and the
-card says how much they leave out.
+A day is drawn by its hours, a week and a month by their days and a year by its months, each bar stacked by element.
+On a site with [income](#income), the side that counts up is stacked over zero and the other under it, with a mark at
+each bar's net. The bar under way is marked on the baseline. The cost's scale is on the left. An hour has no chart. A
+fixed fee of a period longer than a bar's belongs to no single bar, so it is left out of the bars, and the card says how
+much they leave out.
 
 An item removed from the site stays in the earlier periods it has history in, listed under Removed items. The periods
 under way leave it out at once, and have it again once they have ended. It is left out of the average price, as the
@@ -478,7 +477,7 @@ Add **Utility price** from the card picker and choose the site. The options can 
 | `grey_others`       | boolean | In a split bar, only the element judged takes the threshold's colour, and the others are grey. With the total, it is the elements a price sensor moves                                                                                                                                                                                 | `false`    |
 | `split_thresholds`  | boolean | Splits the bars coloured by thresholds by element, in shades of the threshold's colour                                                                                                                                                                                                                                                 | `false`    |
 
-`height_mode`, `height`, `max_height`, `row_step` and `scroll_indicator` work as in the
+`height_mode`, `height`, `max_height` and `row_step` work as in the
 [cost card](#card-options). Held to a height lower than its content, the card draws its charts lower. The dashed line's
 colour is the text's, or the theme's `--utility-price-predicted-color`.
 

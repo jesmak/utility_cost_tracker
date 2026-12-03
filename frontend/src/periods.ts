@@ -6,8 +6,8 @@ export type Period = "hour" | "day" | "week" | "month" | "year";
 
 export const PERIODS: Period[] = ["hour", "day", "week", "month", "year"];
 
-/** What a period's chart is drawn in: a day by its hours, a year by its weeks. An hour has no chart. */
-export const PARTS: Partial<Record<Period, "hour" | "day" | "week">> = { day: "hour", week: "day", month: "day", year: "week" };
+/** What a period's chart is drawn in: a day by its hours, a year by its months. An hour has no chart. */
+export const PARTS: Partial<Record<Period, "hour" | "day" | "month">> = { day: "hour", week: "day", month: "day", year: "month" };
 
 const HOUR_MS = 3_600_000;
 
