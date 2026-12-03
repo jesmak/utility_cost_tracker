@@ -21,7 +21,7 @@ import type { HomeAssistant } from "./hass";
 import { gridMinRows, heightCardSize, heightMode, heightStyle, validHeight } from "./height";
 import type { HeightConfig } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
-import { plotStyles, scaleWidth } from "./plot";
+import { plotStyles, scaleRoom } from "./plot";
 import { PARTS, PERIODS, periodStart, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
@@ -690,18 +690,15 @@ export class UtilityCostCard extends LitElement {
                 : [];
         const costNumbers = numbers(cost.step, "cost");
         const rateNumbers = numbers(rate.step, "rate");
-        const width = (shown: { text: string }[]) => scaleWidth(shown.map((number) => number.text));
+        const room = (shown: { text: string }[]) => scaleRoom(shown.map((number) => number.text));
         const side = (unit: string, shown: { tick: number; text: string }[], kind: string) =>
-            html`<div class="scale ${kind}" aria-hidden="true">
+            html`<div class="scale ${kind}" data-room=${room(shown)} aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${shown.map(({ tick, text }) => html`<span style="bottom: ${at(tick)}%">${text}</span>`)}
+                ${shown.map(({ tick, text }) => html`<span class="number" style="bottom: ${at(tick)}%">${text}</span>`)}
             </div>`;
         const dense = columns.length > DENSE_FROM;
         const gap = dense ? 1 : 2;
-        return html`<div
-            class="part chart ${most > 0 ? "lined" : ""}"
-            style="--scale: ${width(costNumbers)}; --rate-scale: ${width(rateNumbers)}"
-        >
+        return html`<div class="part chart">
             <div class="plot">
                 ${side(currency, costNumbers, "cost")}
                 <div
@@ -756,15 +753,19 @@ export class UtilityCostCard extends LitElement {
                 </div>
                 ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : nothing}
             </div>
-            <div class="axis">
-                ${this.axis(view, part).map(
-                    (entry) =>
-                        // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width.
-                        html`<span
-                            style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
-                            >${entry.label}</span
-                        >`,
-                )}
+            <div class="axis-row">
+                <div class="room" data-room=${room(costNumbers)}></div>
+                <div class="axis">
+                    ${this.axis(view, part).map(
+                        (entry) =>
+                            // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width.
+                            html`<span
+                                style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
+                                >${entry.label}</span
+                            >`,
+                    )}
+                </div>
+                ${most > 0 ? html`<div class="room rate" data-room=${room(rateNumbers)}></div>` : nothing}
             </div>
             ${
                 Math.abs(fees) > 0.005
@@ -1579,25 +1580,13 @@ export class UtilityCostCard extends LitElement {
                     border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
-                .scale {
-                    position: relative;
-                    flex: none;
-                    width: var(--scale);
-                    font-variant-numeric: tabular-nums;
-                    font-size: 10.5px;
-                    line-height: 14px;
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                }
-                .scale.rate {
-                    width: var(--rate-scale);
-                }
-                .scale span {
+                .scale .number,
+                .scale .unit {
                     position: absolute;
                     left: 0;
                     transform: translateY(50%);
                 }
-                .scale.rate span {
+                .scale.rate .number {
                     left: auto;
                     right: 0;
                 }
@@ -1606,7 +1595,6 @@ export class UtilityCostCard extends LitElement {
                     top: -14px;
                     left: 100%;
                     right: auto;
-                    margin: 0 4px;
                     transform: none;
                 }
                 .scale.rate .unit {
@@ -1745,7 +1733,6 @@ export class UtilityCostCard extends LitElement {
                 }
                 .axis {
                     position: relative;
-                    margin-left: var(--scale);
                     font-variant-numeric: tabular-nums;
                     /* The labels sit low in their row, clear of the mark under the part under way. */
                     box-sizing: border-box;
@@ -1760,9 +1747,6 @@ export class UtilityCostCard extends LitElement {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-                .lined .axis {
-                    margin-right: var(--rate-scale);
                 }
                 .note {
                     height: 16px;

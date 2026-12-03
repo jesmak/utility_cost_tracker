@@ -1887,8 +1887,8 @@ if (!customElements.get("utility-cost-card-editor")) {
 }
 
 // src/plot.ts
-function scaleWidth(numbers) {
-  return `calc(${Math.max(1, ...numbers.map((number) => number.length))}ch + 6px)`;
+function scaleRoom(numbers) {
+  return numbers.join("\n");
 }
 var plotStyles = i`
     :host {
@@ -1896,6 +1896,40 @@ var plotStyles = i`
         --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
         --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
         --plot-radius: 4px;
+    }
+    /* A scale's numbers are at the card's edge, where its other parts end, and the widest has this gap to the chart. */
+    .scale,
+    .room {
+        position: relative;
+        flex: none;
+        box-sizing: border-box;
+        min-width: 1ch;
+        padding-right: 6px;
+        font-variant-numeric: tabular-nums;
+        font-size: 10.5px;
+        line-height: 14px;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+    }
+    .scale.rate,
+    .room.rate {
+        padding: 0 0 0 6px;
+    }
+    [data-room]::before {
+        content: attr(data-room);
+        display: block;
+        height: 0;
+        overflow: hidden;
+        visibility: hidden;
+        white-space: pre;
+    }
+    .axis-row {
+        flex: none;
+        display: flex;
+    }
+    .axis-row .axis {
+        flex: 1 1 0;
+        min-width: 0;
     }
 `;
 
@@ -2434,6 +2468,11 @@ var UtilityPriceCard = class extends i4 {
     const miss = predictions.length ? meanMiss(prices, from, to) : void 0;
     const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
     const ahead = showsPart(config, "show_prediction") ? this.limited(prices.ahead) : [];
+    const shown2 = within(prices.known, from, to);
+    const room = [
+      ...showsPart(config, "show_chart") ? this.scale(prices, shown2, predictions).numbers : [],
+      ...ahead.length ? this.scale(prices, ahead, []).numbers : []
+    ];
     const name = config.title || site.name;
     return b2`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
@@ -2472,7 +2511,7 @@ var UtilityPriceCard = class extends i4 {
     )}
                                             </div>` : A}
                               </div>` : A}
-                    ${showsPart(config, "show_chart") ? this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits) : A}
+                    ${showsPart(config, "show_chart") ? this.chart("known", site, prices, shown2, predictions, from, to, digits, room) : A}
                     ${miss === void 0 ? A : b2`<div class="part line">
                                   <span title=${this.text("card.miss")}>${this.text("card.miss")}</span
                                   ><b>${price(miss)} ${site.price_unit}</b>
@@ -2482,7 +2521,7 @@ var UtilityPriceCard = class extends i4 {
                                   ${this.tile("card.mean", price(facts.average), facts.left)}
                                   ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
                               </div>` : A}
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1).end, digits) : A}
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1).end, digits, room) : A}
                     ${showsPart(config, "show_price_legend") && (showsPart(config, "show_chart") || ahead.length) ? this.legend(site, prices, showsPart(config, "show_chart") && predictions.length > 0, price) : A}
                 </div>
             </ha-card>
@@ -2514,7 +2553,8 @@ var UtilityPriceCard = class extends i4 {
             ><span title=${when}>${when}</span>
         </div>`;
   }
-  chart(name, site, prices, slots, predictions, from, to, digits) {
+  /** A chart's scale of round steps, and its numbers as they are written. */
+  scale(prices, slots, predictions) {
     const high = (slot) => Math.max(slot.total, this.stack(prices, slot).up);
     const low = (slot) => Math.min(slot.total, -this.stack(prices, slot).down);
     const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
@@ -2523,6 +2563,11 @@ var UtilityPriceCard = class extends i4 {
     const above = step2 ? Math.ceil(top / step2 - 1e-9) : 0;
     const below = step2 ? Math.floor(bottom / step2 + 1e-9) : 0;
     const ticks = Array.from({ length: above + below + 1 }, (_2, index) => above - index);
+    const numbers = ticks.map((tick) => this.number(tick * step2, 0, decimals(step2)));
+    return { step: step2, above, bottom, ticks, numbers };
+  }
+  chart(name, site, prices, slots, predictions, from, to, digits, room) {
+    const { step: step2, above, bottom, ticks, numbers } = this.scale(prices, slots, predictions);
     const span = above * step2 + bottom || 1;
     const place = (value) => (above * step2 - value) / span * 100;
     const edge = (tick) => place(tick * step2) < 0.01 || place(tick * step2) > 99.99;
@@ -2530,15 +2575,16 @@ var UtilityPriceCard = class extends i4 {
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
     const pointed = this.pointed?.chart === name ? slots.find((slot) => slot.start === this.pointed.start) : void 0;
     const label = this.text(name === "known" ? "card.price_chart" : "card.prediction_chart");
-    const numbers = ticks.map((tick) => this.number(tick * step2, 0, decimals(step2)));
-    return b2`<div class="part chart ${name}" style="--scale: ${scaleWidth([...numbers, "7,5"])}">
+    return b2`<div class="part chart ${name}">
             ${name === "ahead" ? b2`<div class="line">
                           <span>${this.text("card.prediction")}</span><span>${this.day(from)} – ${this.day(to - 1)}</span>
                       </div>` : A}
             <div class="frame">
-                <div class="scale" aria-hidden="true">
+                <div class="scale" data-room=${scaleRoom(room)} aria-hidden="true">
                     <span class="unit">${site.price_unit}</span>
-                    ${step2 ? ticks.map((tick, index) => b2`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
+                    <div class="numbers">
+                        ${step2 ? ticks.map((tick, index) => b2`<span class="${ticks.length > 3 && tick % 2 ? "minor" : ""}" style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
+                    </div>
                 </div>
                 <div
                     class="plot"
@@ -2574,8 +2620,11 @@ var UtilityPriceCard = class extends i4 {
                     ${pointed ? this.tip(name, prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
                 </div>
             </div>
-            <div class="axis" aria-hidden="true">
-                ${this.axis(from, to).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
+            <div class="axis-row" aria-hidden="true">
+                <div class="room" data-room=${scaleRoom(room)}></div>
+                <div class="axis">
+                    ${this.axis(from, to).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
+                </div>
             </div>
         </div>`;
   }
@@ -3048,31 +3097,24 @@ var UtilityPriceCard = class extends i4 {
                     display: flex;
                     padding-top: ${UNIT_HEIGHT}px;
                 }
-                .scale {
-                    position: relative;
-                    flex: none;
-                    width: var(--scale);
-                    font-size: 10.5px;
-                    font-variant-numeric: tabular-nums;
-                    line-height: 14px;
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                }
                 /* A low chart has no room for every step's number. */
-                .scale {
+                .numbers {
+                    position: absolute;
+                    inset: 0;
                     container-type: size;
                 }
                 @container (max-height: 56px) {
-                    .scale .minor {
+                    .numbers .minor {
                         display: none;
                     }
                 }
-                .scale span {
+                .numbers span {
                     position: absolute;
                     left: 0;
                     transform: translateY(-50%);
                 }
                 .scale .unit {
+                    position: absolute;
                     top: -14px;
                     left: 100%;
                     right: auto;
@@ -3153,7 +3195,6 @@ var UtilityPriceCard = class extends i4 {
                 .axis {
                     flex: none;
                     position: relative;
-                    margin-left: var(--scale);
                     font-variant-numeric: tabular-nums;
                     box-sizing: border-box;
                     height: ${AXIS_HEIGHT}px;
@@ -3807,17 +3848,14 @@ var UtilityCostCard = class extends i4 {
     const numbers = (step2, kind) => step2 ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" || tick > 0).map((tick) => ({ tick, text: this.number(tick * step2, 0, decimals(step2)) })) : [];
     const costNumbers = numbers(cost.step, "cost");
     const rateNumbers = numbers(rate.step, "rate");
-    const width = (shown2) => scaleWidth(shown2.map((number) => number.text));
-    const side = (unit, shown2, kind) => b2`<div class="scale ${kind}" aria-hidden="true">
+    const room = (shown2) => scaleRoom(shown2.map((number) => number.text));
+    const side = (unit, shown2, kind) => b2`<div class="scale ${kind}" data-room=${room(shown2)} aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${shown2.map(({ tick, text }) => b2`<span style="bottom: ${at(tick)}%">${text}</span>`)}
+                ${shown2.map(({ tick, text }) => b2`<span class="number" style="bottom: ${at(tick)}%">${text}</span>`)}
             </div>`;
     const dense = columns.length > DENSE_FROM2;
     const gap = dense ? 1 : 2;
-    return b2`<div
-            class="part chart ${most > 0 ? "lined" : ""}"
-            style="--scale: ${width(costNumbers)}; --rate-scale: ${width(rateNumbers)}"
-        >
+    return b2`<div class="part chart">
             <div class="plot">
                 ${side(currency, costNumbers, "cost")}
                 <div
@@ -3859,16 +3897,20 @@ var UtilityCostCard = class extends i4 {
                 </div>
                 ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : A}
             </div>
-            <div class="axis">
-                ${this.axis(view, part).map(
+            <div class="axis-row">
+                <div class="room" data-room=${room(costNumbers)}></div>
+                <div class="axis">
+                    ${this.axis(view, part).map(
       (entry) => (
         // The bars' gaps are between them only, so a bar's middle isn't quite its share of the width.
         b2`<span
-                            style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
-                            >${entry.label}</span
-                        >`
+                                style="left: calc((100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px)"
+                                >${entry.label}</span
+                            >`
       )
     )}
+                </div>
+                ${most > 0 ? b2`<div class="room rate" data-room=${room(rateNumbers)}></div>` : A}
             </div>
             ${Math.abs(fees) > 5e-3 ? b2`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>` : A}
         </div>`;
@@ -4593,25 +4635,13 @@ var UtilityCostCard = class extends i4 {
                     border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
-                .scale {
-                    position: relative;
-                    flex: none;
-                    width: var(--scale);
-                    font-variant-numeric: tabular-nums;
-                    font-size: 10.5px;
-                    line-height: 14px;
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                }
-                .scale.rate {
-                    width: var(--rate-scale);
-                }
-                .scale span {
+                .scale .number,
+                .scale .unit {
                     position: absolute;
                     left: 0;
                     transform: translateY(50%);
                 }
-                .scale.rate span {
+                .scale.rate .number {
                     left: auto;
                     right: 0;
                 }
@@ -4620,7 +4650,6 @@ var UtilityCostCard = class extends i4 {
                     top: -14px;
                     left: 100%;
                     right: auto;
-                    margin: 0 4px;
                     transform: none;
                 }
                 .scale.rate .unit {
@@ -4759,7 +4788,6 @@ var UtilityCostCard = class extends i4 {
                 }
                 .axis {
                     position: relative;
-                    margin-left: var(--scale);
                     font-variant-numeric: tabular-nums;
                     /* The labels sit low in their row, clear of the mark under the part under way. */
                     box-sizing: border-box;
@@ -4774,9 +4802,6 @@ var UtilityCostCard = class extends i4 {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-                .lined .axis {
-                    margin-right: var(--rate-scale);
                 }
                 .note {
                     height: 16px;
