@@ -2874,8 +2874,7 @@ var UtilityPriceCard = class extends i4 {
     if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
       return this.day(slot.start);
     }
-    const time = { hour: "2-digit", minute: "2-digit" };
-    const times = `${this.format(slot.start, time)}\u2013${this.format(slot.end, time)}`;
+    const times = `${this.time(slot.start)}\u2013${this.time(slot.end)}`;
     return day ? `${this.day(slot.start)} ${times}` : times;
   }
   /** When a slot starts, with its day unless it is today. */
@@ -2883,12 +2882,17 @@ var UtilityPriceCard = class extends i4 {
     if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
       return this.day(slot.start);
     }
-    const time = this.format(slot.start, { hour: "2-digit", minute: "2-digit" });
+    const time = this.time(slot.start);
     const today = periodStart("day", slot.start, this.zone()) === periodStart("day", this.now, this.zone());
     return today ? time : `${this.format(slot.start, { weekday: "short" })} ${time}`;
   }
   day(at) {
     return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
+  }
+  /** A time of day. A 12-hour clock's hour has no leading zero. */
+  time(at) {
+    const twelve = new Intl.DateTimeFormat(this.language(), { hour: "numeric" }).resolvedOptions().hour12;
+    return this.format(at, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" });
   }
   format(at, options) {
     return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);

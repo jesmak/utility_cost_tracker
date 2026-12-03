@@ -740,8 +740,7 @@ export class UtilityPriceCard extends LitElement {
         if (slot.end - slot.start >= DAY_MS - HOUR_MS) {
             return this.day(slot.start);
         }
-        const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
-        const times = `${this.format(slot.start, time)}–${this.format(slot.end, time)}`;
+        const times = `${this.time(slot.start)}–${this.time(slot.end)}`;
         return day ? `${this.day(slot.start)} ${times}` : times;
     }
 
@@ -750,13 +749,19 @@ export class UtilityPriceCard extends LitElement {
         if (slot.end - slot.start >= DAY_MS - HOUR_MS) {
             return this.day(slot.start);
         }
-        const time = this.format(slot.start, { hour: "2-digit", minute: "2-digit" });
+        const time = this.time(slot.start);
         const today = periodStart("day", slot.start, this.zone()) === periodStart("day", this.now, this.zone());
         return today ? time : `${this.format(slot.start, { weekday: "short" })} ${time}`;
     }
 
     private day(at: number): string {
         return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
+    }
+
+    /** A time of day. A 12-hour clock's hour has no leading zero. */
+    private time(at: number): string {
+        const twelve = new Intl.DateTimeFormat(this.language(), { hour: "numeric" }).resolvedOptions().hour12;
+        return this.format(at, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" });
     }
 
     private format(at: number, options: Intl.DateTimeFormatOptions): string {

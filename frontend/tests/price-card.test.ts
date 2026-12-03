@@ -73,9 +73,16 @@ describe("the price card", () => {
         expect(all(card, ".tile").map((tile) => tile.textContent?.replace(/\s+/g, " ").trim())).toEqual([
             "Cheapest15.00 c/kWh12:00 PM",
             "Average21.50 c/kWh",
-            "Most expensive28.00 c/kWhFri 01:00 AM",
+            "Most expensive28.00 c/kWhFri 1:00 AM",
         ]);
         expect(text(card, ".legend")).toContain("Predicted");
+    });
+
+    it("keeps the leading zero of a 24-hour clock", async () => {
+        const card = await show();
+        card.hass = { ...hass(rows), locale: { language: "fi" } };
+        await card.updateComplete;
+        expect(all(card, ".tile").at(-1)!.textContent).toContain("pe 01.00");
     });
 
     it("leaves out the parts switched off, and the second chart when nothing is predicted", async () => {
@@ -185,7 +192,7 @@ describe("the price card", () => {
         plot.getBoundingClientRect = () => ({ left: 0, width: 200 }) as DOMRect;
         plot.dispatchEvent(new PointerEvent("pointerdown", { clientX: 65, pointerType: "touch" }));
         await card.updateComplete;
-        expect(text(card, ".tip")).toContain("12:00 PM–01:00 PM Total15.00");
+        expect(text(card, ".tip")).toContain("12:00 PM–1:00 PM Total15.00");
         expect(text(card, ".tip")).toContain("Predicted16.00 Difference−1.00");
         // A finger lifted leaves it, and a tap elsewhere closes it.
         plot.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "touch" }));
