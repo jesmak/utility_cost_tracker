@@ -704,6 +704,9 @@ function weekNumber(start, zone) {
   const first = Date.UTC(thursday.getUTCFullYear(), 0, 1);
   return Math.floor((thursday.getTime() - first) / (7 * 24 * HOUR_MS)) + 1;
 }
+function hourOf(at, zone) {
+  return wall(at, zone).hour;
+}
 
 // src/cost.ts
 function emptyLedger() {
@@ -1187,7 +1190,15 @@ var en_default = {
     invalid_soft_max: "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
     no_site: "Choose a site in the card's settings",
     not_found: "The site wasn't found. It may have been removed, or it isn't loaded.",
-    unavailable: "The site's costs are not available right now"
+    unavailable: "The site's costs are not available right now",
+    price_name: "Utility price",
+    price_description: "A site's prices by the hour from the Utility cost tracker integration, with what is predicted of them",
+    invalid_hours: "Invalid hours. hours_past and hours_future must be zero or positive numbers.",
+    invalid_color_by: "Invalid color_by. It must be elements or thresholds.",
+    invalid_thresholds: "Invalid thresholds. It must be a list, each with a value and a color.",
+    no_prices: "The site has no known prices right now",
+    invalid_scope: "Invalid scope. It must be all or changing.",
+    invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number."
   },
   periods: {
     hour: "Hour",
@@ -1230,7 +1241,18 @@ var en_default = {
     total_before_tax: "Total before tax",
     of_which_tax: "of which tax",
     share: "Shares of the total",
-    chart: "Cost over the period"
+    chart: "Cost over the period",
+    cheapest: "Cheapest",
+    mean: "Average",
+    dearest: "Most expensive",
+    miss: "Prediction missed by on average",
+    predicted: "Predicted",
+    difference: "Difference",
+    prediction: "Prediction",
+    below: "under {value}",
+    above: "{value} or more",
+    price_chart: "Prices",
+    prediction_chart: "Predicted prices"
   },
   editor: {
     site: "Site",
@@ -1278,7 +1300,36 @@ var en_default = {
     scroll_indicator_helper: "Shown when the card's height is limited and its content doesn't all fit",
     scroll_indicator_both: "Faded edge and scrollbar",
     scroll_indicator_fade: "Faded edge",
-    scroll_indicator_scrollbar: "Scrollbar"
+    scroll_indicator_scrollbar: "Scrollbar",
+    show_current: "Current price",
+    show_split: "Current price by element",
+    show_match: "How the prediction matched",
+    show_tiles: "Cheapest, average and most expensive",
+    show_prediction: "Prediction chart",
+    show_price_legend: "Legend",
+    hours_past: "Hours past",
+    hours_future: "Hours ahead",
+    hours_future_helper: "Leave it empty to show all known prices",
+    color_by: "Bar colours",
+    color_by_elements: "By element",
+    color_by_thresholds: "By price",
+    thresholds: "Price thresholds",
+    thresholds_helper: "A bar takes the colour of the highest threshold its price reaches",
+    threshold_value: "Price from",
+    threshold_color: "Colour",
+    split_thresholds: "Split by element",
+    split_thresholds_helper: "The elements are shades of the threshold's colour",
+    show_toggle: "Switch between the total and the changing price",
+    scope: "Show first",
+    scope_helper: "Without the switch, it is what the card always shows",
+    scope_all: "Total",
+    scope_changing: "Changing price only",
+    threshold_element: "Price the thresholds apply to",
+    threshold_element_helper: "Leave it empty to use the total",
+    grey_others: "Other elements in grey",
+    grey_others_helper: "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
+    prediction_days: "Days of prediction at most",
+    prediction_days_helper: "Leave it empty to show the whole prediction"
   }
 };
 
@@ -1297,7 +1348,15 @@ var fi_default = {
     invalid_soft_max: "Virheellinen asteikon v\xE4himm\xE4iskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
     no_site: "Valitse kohde kortin asetuksista",
     not_found: "Kohdetta ei l\xF6ytynyt. Se on ehk\xE4 poistettu, tai sit\xE4 ei ole ladattu.",
-    unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla"
+    unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla",
+    price_name: "K\xE4ytt\xF6hinnat",
+    price_description: "Kohteen hinnat tunneittain Utility cost tracker -integraatiosta ja niiden ennuste",
+    invalid_hours: "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
+    invalid_color_by: "Virheellinen color_by. Sen on oltava elements tai thresholds.",
+    invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
+    no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
+    invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
+    invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku."
   },
   periods: {
     hour: "Tunti",
@@ -1340,7 +1399,18 @@ var fi_default = {
     total_before_tax: "Yhteens\xE4, veroton",
     of_which_tax: "josta veroa",
     share: "Osuudet summasta",
-    chart: "Kulut jakson aikana"
+    chart: "Kulut jakson aikana",
+    cheapest: "Halvin",
+    mean: "Keskiarvo",
+    dearest: "Kallein",
+    miss: "Ennuste poikkesi keskim\xE4\xE4rin",
+    predicted: "Ennustettu",
+    difference: "Ero",
+    prediction: "Ennuste",
+    below: "alle {value}",
+    above: "v\xE4hint\xE4\xE4n {value}",
+    price_chart: "Hinnat",
+    prediction_chart: "Ennustetut hinnat"
   },
   editor: {
     site: "Kohde",
@@ -1388,7 +1458,36 @@ var fi_default = {
     scroll_indicator_helper: "N\xE4kyy, kun kortin korkeus on rajattu eik\xE4 koko sis\xE4lt\xF6 mahdu siihen",
     scroll_indicator_both: "H\xE4ivytetty reuna ja vierityspalkki",
     scroll_indicator_fade: "H\xE4ivytetty reuna",
-    scroll_indicator_scrollbar: "Vierityspalkki"
+    scroll_indicator_scrollbar: "Vierityspalkki",
+    show_current: "Hinta nyt",
+    show_split: "Hinta nyt osien mukaan",
+    show_match: "Ennusteen osuvuus",
+    show_tiles: "Halvin, keskiarvo ja kallein",
+    show_prediction: "Ennustekaavio",
+    show_price_legend: "Selite",
+    hours_past: "Tunteja taaksep\xE4in",
+    hours_future: "Tunteja eteenp\xE4in",
+    hours_future_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n kaikki tiedossa olevat hinnat",
+    color_by: "Pylv\xE4iden v\xE4rit",
+    color_by_elements: "Osien mukaan",
+    color_by_thresholds: "Hinnan mukaan",
+    thresholds: "Hintarajat",
+    thresholds_helper: "Pylv\xE4s saa korkeimman hintansa saavuttaman rajan v\xE4rin",
+    threshold_value: "Hinta v\xE4hint\xE4\xE4n",
+    threshold_color: "V\xE4ri",
+    split_thresholds: "Jaa osiin",
+    split_thresholds_helper: "Osat ovat rajan v\xE4rin s\xE4vyj\xE4",
+    show_toggle: "Valinta kokonaishinnan ja muuttuvan hinnan v\xE4lill\xE4",
+    scope: "Ensin n\xE4ytett\xE4v\xE4 hinta",
+    scope_helper: "Ilman valintaa kortti n\xE4ytt\xE4\xE4 aina t\xE4m\xE4n",
+    scope_all: "Kokonaishinta",
+    scope_changing: "Vain muuttuva hinta",
+    threshold_element: "Hinta, jota rajat koskevat",
+    threshold_element_helper: "Tyhj\xE4n\xE4 rajat koskevat kokonaishintaa",
+    grey_others: "Muut osat harmaina",
+    grey_others_helper: "Vain osa, jota rajat koskevat, saa rajan v\xE4rin. Kokonaishinnalla se on muuttuva hinta.",
+    prediction_days: "Ennustetta enint\xE4\xE4n (p\xE4iv\xE4\xE4)",
+    prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste"
   }
 };
 
@@ -1729,9 +1828,20 @@ if (!customElements.get("utility-cost-card-editor")) {
   customElements.define("utility-cost-card-editor", UtilityCostCardEditor);
 }
 
-// src/utility-cost-card.ts
-var HOUR_MS3 = 36e5;
-var DENSE_FROM = 40;
+// src/plot.ts
+function scaleWidth(numbers) {
+  return `calc(${Math.max(1, ...numbers.map((number) => number.length))}ch + 6px)`;
+}
+var plotStyles = i`
+    :host {
+        --plot-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+        --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
+        --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+        --plot-radius: 4px;
+    }
+`;
+
+// src/scale.ts
 function niceUp(value) {
   if (!(value > 0)) {
     return 0;
@@ -1761,15 +1871,1348 @@ function twoSided(top, bottom) {
   const below = Math.max(Math.ceil(bottom / step2 - 1e-9), 1);
   return { step: step2, steps: Math.max(above + below, 2), below };
 }
-var BAR_HOURS = { hour: 1, day: 24, week: 168 };
+
+// src/price-types.ts
+var PRICE_PARTS = [
+  "show_toggle",
+  "show_current",
+  "show_split",
+  "show_match",
+  "show_tiles",
+  "show_prediction",
+  "show_price_legend"
+];
+var COLOR_BY = ["elements", "thresholds"];
+var SCOPES = ["all", "changing"];
+var DEFAULT_HOURS_PAST = 6;
+function showsPart(config, part) {
+  return config?.[part] ?? true;
+}
+
+// src/price-editor.ts
+var DEFAULTS2 = {
+  ...Object.fromEntries(PRICE_PARTS.map((part) => [part, true])),
+  hours_past: DEFAULT_HOURS_PAST,
+  scope: "all",
+  color_by: "elements",
+  split_thresholds: false,
+  grey_others: false
+};
+function schema2(site, config, text) {
+  const hours = { number: { min: 0, max: 168, step: 1, mode: "box", unit_of_measurement: "h" } };
+  const elements = site?.elements.filter((element) => Boolean(element.income) === sells(site)) ?? [];
+  const moved = elements.filter((element) => site?.items.some((item) => item.element === element.id && item.kind === "sensor"));
+  const changing = config.scope === "changing" && !showsPart(config, "show_toggle") && moved.length > 0;
+  const splits = !site || (changing ? moved : elements).length > 1;
+  return [
+    { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
+    { name: "title", selector: { text: {} } },
+    {
+      name: "parts",
+      type: "expandable",
+      flatten: true,
+      title: text("editor.parts"),
+      schema: PRICE_PARTS.filter((name) => splits || name !== "show_split").map((name) => ({ name, selector: { boolean: {} } }))
+    },
+    {
+      name: "scope",
+      selector: { select: { mode: "dropdown", options: SCOPES.map((value) => ({ value, label: text(`editor.scope_${value}`) })) } }
+    },
+    { name: "hours_past", selector: hours },
+    { name: "hours_future", selector: hours },
+    ...showsPart(config, "show_prediction") ? [{ name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }] : [],
+    {
+      name: "color_by",
+      selector: {
+        select: { mode: "dropdown", options: COLOR_BY.map((value) => ({ value, label: text(`editor.color_by_${value}`) })) }
+      }
+    },
+    ...config.color_by === "thresholds" ? [
+      {
+        name: "thresholds",
+        selector: {
+          object: {
+            multiple: true,
+            label_field: "value",
+            fields: {
+              value: {
+                label: text("editor.threshold_value"),
+                required: true,
+                selector: { number: { step: "any", mode: "box" } }
+              },
+              color: { label: text("editor.threshold_color"), required: true, selector: { ui_color: {} } }
+            }
+          }
+        }
+      },
+      ...elements.length > 1 ? [
+        {
+          name: "threshold_element",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: elements.map((element) => ({ value: element.id, label: element.name }))
+            }
+          }
+        }
+      ] : [],
+      ...splits ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
+      ...splits && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
+    ] : elements.length ? [
+      {
+        // Not flattened, so the colours are an object by the elements' ids.
+        name: "colors",
+        type: "expandable",
+        title: text("editor.colors"),
+        schema: elements.map((element) => ({
+          name: element.id,
+          label: element.name,
+          selector: {
+            ui_color: {
+              default_color: element.income ? INCOME_COLOR_NAME : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length]
+            }
+          }
+        }))
+      }
+    ] : [],
+    ...rowStepSchema(config, text),
+    ...scrollIndicatorSchema(text)
+  ];
+}
+var UtilityPriceCardEditor = class extends i4 {
+  constructor() {
+    super(...arguments);
+    this.config = { type: "custom:utility-price-card" };
+  }
+  setConfig(config) {
+    this.config = { ...config };
+  }
+  willUpdate(changed) {
+    if (changed.has("config") || changed.has("hass")) {
+      this.readSite();
+    }
+  }
+  render() {
+    if (!this.hass) {
+      return A;
+    }
+    return b2`
+            <ha-form
+                .hass=${this.hass}
+                .data=${{ ...DEFAULTS2, ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR) }}
+                .schema=${schema2(this.site, this.config, (key) => this.text(key))}
+                .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
+                .computeHelper=${(entry) => this.helper(entry.name)}
+                @value-changed=${this.valueChanged}
+            ></ha-form>
+        `;
+  }
+  /** The site's elements, for the list of their colours. */
+  readSite() {
+    const entry = this.config.site;
+    if (!this.hass?.callWS || entry === this.asked) {
+      return;
+    }
+    this.asked = entry;
+    this.site = void 0;
+    if (!entry) {
+      return;
+    }
+    this.hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }).then((site) => {
+      if (this.asked === entry) {
+        this.site = site;
+      }
+    }).catch(() => {
+    });
+  }
+  valueChanged(event) {
+    const config = tidyScrollIndicator(tidyRowStep(event.detail.value), DEFAULT_SCROLL_INDICATOR);
+    if (config.site !== this.config.site) {
+      delete config.colors;
+      delete config.threshold_element;
+    }
+    for (const key of ["title", "site", "threshold_element"]) {
+      if (!config[key]) {
+        delete config[key];
+      }
+    }
+    if (!config.thresholds?.length) {
+      delete config.thresholds;
+    }
+    if (typeof config.hours_future !== "number") {
+      delete config.hours_future;
+    }
+    if (!(Number(config.prediction_days) > 0)) {
+      delete config.prediction_days;
+    }
+    const colors = Object.entries(config.colors ?? {}).filter(([, color]) => color && color !== "default");
+    if (colors.length) {
+      config.colors = Object.fromEntries(colors);
+    } else {
+      delete config.colors;
+    }
+    for (const [key, value] of Object.entries(DEFAULTS2)) {
+      if (config[key] === value || config[key] === void 0 || config[key] === null) {
+        delete config[key];
+      }
+    }
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+  }
+  text(key) {
+    return translate(this.language(), key);
+  }
+  helper(name) {
+    const key = `editor.${name}_helper`;
+    const helper = translate(this.language(), key);
+    return helper === key ? void 0 : helper;
+  }
+  language() {
+    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
+  }
+};
+__decorateClass([
+  n4({ attribute: false })
+], UtilityPriceCardEditor.prototype, "hass", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCardEditor.prototype, "config", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCardEditor.prototype, "site", 2);
+if (!customElements.get("utility-price-card-editor")) {
+  customElements.define("utility-price-card-editor", UtilityPriceCardEditor);
+}
+
+// src/prices.ts
+var HOUR_MS3 = 36e5;
+var DAY_MS2 = 24 * HOUR_MS3;
+function readPrices(site, rows, colors = {}) {
+  const selling = sells(site);
+  const elements = site.elements.filter((element) => Boolean(element.income) === selling);
+  const slots = (from) => from.map(([start, end, prices]) => {
+    const whole = selling ? elements.reduce((sum, element) => sum + (prices[element.id] ?? 0), 0) : prices.total;
+    return { start: Date.parse(start), end: Date.parse(end), total: whole, whole, prices };
+  });
+  const known = slots(rows.known);
+  const ahead = slots(rows.ahead);
+  const priced = elements.filter((element) => [...known, ...ahead].some((slot) => slot.prices[element.id]));
+  const parts = priced.map((element) => ({
+    id: element.id,
+    name: element.name,
+    color: elementColor(site, element, colors),
+    moves: site.items.some((item) => item.element === element.id && item.kind === "sensor")
+  }));
+  return {
+    parts,
+    stacked: [...parts.filter((part) => !part.moves), ...parts.filter((part) => part.moves)],
+    known,
+    ahead,
+    // What was predicted is the total, which on a site that sells isn't what is shown.
+    predicted: selling ? [] : rows.predicted.map(([start, end, total]) => ({ start: Date.parse(start), end: Date.parse(end), total }))
+  };
+}
+function hasBoth(prices) {
+  return prices.parts.some((part) => part.moves) && prices.parts.some((part) => !part.moves);
+}
+function changingOnly(prices) {
+  const rest = (slot) => prices.parts.filter((part) => !part.moves).reduce((sum, part) => sum + (slot?.prices[part.id] ?? 0), 0);
+  const cut = (slot) => ({ ...slot, total: slot.total - rest(slot) });
+  return {
+    parts: prices.parts.filter((part) => part.moves),
+    stacked: prices.stacked.filter((part) => part.moves),
+    known: prices.known.map(cut),
+    ahead: prices.ahead.map(cut),
+    predicted: prices.predicted.flatMap((prediction) => {
+      const slot = slotAt(prices.known, prediction.start);
+      return slot ? [{ ...prediction, total: prediction.total - rest(slot) }] : [];
+    })
+  };
+}
+function slotAt(slots, at) {
+  return slots.find((slot) => slot.start <= at && at < slot.end);
+}
+function range(known, now, past, future, zone) {
+  const base = Math.min(periodStart("hour", now, zone), slotAt(known, now)?.start ?? Infinity);
+  const end = known.at(-1)?.end ?? base;
+  const from = Math.max(base - past * HOUR_MS3, known[0]?.start ?? base);
+  const to = future === void 0 ? end : Math.min(base + future * HOUR_MS3, end);
+  return { from: Math.min(from, base), to: Math.max(to, base + HOUR_MS3) };
+}
+function within(slots, from, to) {
+  return slots.filter((slot) => slot.end > from && slot.start < to);
+}
+function matched(prices, from, to) {
+  return within(prices.predicted, from, to).filter((prediction) => within(prices.known, prediction.start, prediction.end).length).map((prediction) => ({ ...prediction, start: Math.max(prediction.start, from), end: Math.min(prediction.end, to) }));
+}
+function meanMiss(prices, from, to) {
+  let sum = 0;
+  let length = 0;
+  for (const prediction of matched(prices, from, to)) {
+    const slots = within(prices.known, prediction.start, prediction.end).map((slot) => ({
+      total: slot.total,
+      length: Math.min(slot.end, prediction.end) - Math.max(slot.start, prediction.start)
+    }));
+    const covered = slots.reduce((all, slot) => all + slot.length, 0);
+    const mean = slots.reduce((all, slot) => all + slot.total * slot.length, 0) / covered;
+    sum += Math.abs(prediction.total - mean) * covered;
+    length += covered;
+  }
+  return length ? sum / length : void 0;
+}
+function meanPrice(slots, price) {
+  const length = slots.reduce((sum, slot) => sum + slot.end - slot.start, 0);
+  return slots.reduce((sum, slot) => sum + price(slot) * (slot.end - slot.start), 0) / length;
+}
+function tiles(known, now) {
+  const left = known.filter((slot) => slot.end > now);
+  if (left.length < 2) {
+    return void 0;
+  }
+  return {
+    left,
+    cheapest: left.reduce((best, slot) => slot.total < best.total ? slot : best),
+    dearest: left.reduce((best, slot) => slot.total > best.total ? slot : best),
+    average: meanPrice(left, (slot) => slot.total)
+  };
+}
+function sortedThresholds(thresholds) {
+  return (thresholds ?? []).filter((threshold) => Number.isFinite(threshold?.value)).sort((a3, b3) => a3.value - b3.value);
+}
+function thresholdColor(sorted, price) {
+  const reached = sorted.filter((threshold) => price >= threshold.value).at(-1) ?? sorted[0];
+  const color = reached?.color || "primary";
+  return /^[a-z-]+$/.test(color) ? `var(--${color}-color)` : color;
+}
+function shade(color, place) {
+  const share = Math.max(Math.round(100 * 0.6 ** place), 20);
+  return place ? `color-mix(in srgb, ${color} ${share}%, var(--card-background-color, #fff))` : color;
+}
+function priceDigits(slots) {
+  const most = Math.max(0, ...slots.map((slot) => Math.abs(slot.total)));
+  return most < 1 ? 4 : most < 10 ? 3 : 2;
+}
+
+// src/utility-price-card.ts
+var READ_MS = 5 * 6e4;
+var TICK_MS = 6e4;
 var PADDING = 16;
 var GAP = 12;
 var HEADER_HEIGHT = 24;
+var TOGGLE_HEIGHT = 28;
+var CURRENT_HEIGHT = 40;
+var SPLIT_HEIGHT = 18;
+var AXIS_HEIGHT = 18;
+var UNIT_HEIGHT = 14;
+var KNOWN_HEIGHT = 150;
+var KNOWN_LEAST = 76;
+var AHEAD_HEIGHT = 90;
+var AHEAD_LEAST = 52;
+var LABEL_HEIGHT = 18;
+var TILES_HEIGHT = 60;
+var LEGEND_HEIGHT = 20;
+var DENSE_FROM = 150;
+var UtilityPriceCard = class extends i4 {
+  constructor() {
+    super();
+    this.now = Date.now();
+    this.filled = 0;
+    this.asked = 0;
+    /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
+    this.reads = 0;
+    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
+    this.outside = (event) => {
+      if (this.pointed && !event.composedPath().some((target) => target.classList?.contains("plot"))) {
+        this.pointed = void 0;
+      }
+    };
+    new ScrollFade(
+      this,
+      () => this.held() ? [...this.renderRoot.querySelectorAll(".legend")] : [],
+      () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR)
+    );
+  }
+  static getConfigElement() {
+    return document.createElement("utility-price-card-editor");
+  }
+  /** The first site there is, so the card picker's preview shows prices. */
+  static async getStubConfig(hass) {
+    try {
+      const entries = await hass?.callWS?.({ type: "config_entries/get", domain: DOMAIN });
+      return entries?.length ? { site: entries[0].entry_id } : {};
+    } catch {
+      return {};
+    }
+  }
+  setConfig(config) {
+    const fail = (key) => new Error(translate(browserLanguage(), `common.${key}`));
+    if (!config) {
+      throw fail("invalid_configuration");
+    }
+    if (!validHeight(config)) {
+      throw fail("invalid_height");
+    }
+    if (!validRowStep(config)) {
+      throw fail("invalid_row_step");
+    }
+    if (!validScrollIndicator(config)) {
+      throw fail("invalid_scroll_indicator");
+    }
+    if ([config.hours_past, config.hours_future].some((hours) => hours != null && !(Number.isFinite(hours) && hours >= 0))) {
+      throw fail("invalid_hours");
+    }
+    if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
+      throw fail("invalid_prediction_days");
+    }
+    if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
+      throw fail("invalid_color_by");
+    }
+    if (config.scope != null && !SCOPES.includes(config.scope)) {
+      throw fail("invalid_scope");
+    }
+    if (config.thresholds != null && !Array.isArray(config.thresholds)) {
+      throw fail("invalid_thresholds");
+    }
+    if (config.site !== this.config?.site) {
+      this.site = void 0;
+      this.rows = void 0;
+      this.failed = void 0;
+      this.pointed = void 0;
+    }
+    if (config.scope !== this.config?.scope) {
+      this.picked = void 0;
+    }
+    this.config = config;
+  }
+  /** In units of 50 px, for a masonry view. */
+  getCardSize() {
+    return heightCardSize(this.config ?? {}, Math.ceil(this.minimumHeight() / 50), this.minimumHeight());
+  }
+  /** The bars and the tiles need about a phone's section, so the card takes a whole section. */
+  getGridOptions() {
+    return { columns: 12, min_columns: 12, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
+  }
+  connectedCallback() {
+    super.connectedCallback();
+    this.timer = window.setInterval(() => {
+      this.now = Date.now();
+      if (this.failed || this.now - this.asked >= READ_MS) {
+        void this.read();
+      }
+    }, TICK_MS);
+    window.addEventListener("pointerdown", this.outside);
+    if (this.hasUpdated) {
+      this.now = Date.now();
+      void this.read();
+    }
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    window.clearInterval(this.timer);
+    window.removeEventListener("pointerdown", this.outside);
+    this.resizes?.disconnect();
+    cancelAnimationFrame(this.frame ?? 0);
+    this.pointed = void 0;
+  }
+  /** Home Assistant hands over a new `hass` on every state change, none of which the card reads. */
+  shouldUpdate(changed) {
+    if (changed.size > 1 || !changed.has("hass")) {
+      return true;
+    }
+    const before = changed.get("hass");
+    return !before || this.language(before) !== this.language() || before.config?.time_zone !== this.hass?.config?.time_zone;
+  }
+  willUpdate(changed) {
+    const before = changed.get("config");
+    if (changed.has("config") && before?.site !== this.config?.site || changed.has("hass") && !changed.get("hass")) {
+      void this.read();
+    }
+  }
+  render() {
+    if (!this.hass || !this.config) {
+      return A;
+    }
+    const prices = this.site && this.rows ? readPrices(this.site, this.rows, this.config.colors) : void 0;
+    const message = !this.config.site ? "no_site" : !prices ? this.failed ?? "" : prices.known.length ? void 0 : "no_prices";
+    if (message !== void 0) {
+      return b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()}
+                ><div class="content"><div class="part message">${message ? this.text(`common.${message}`) : A}</div></div></ha-card
+            >`;
+    }
+    return this.card(this.site, prices);
+  }
+  card(site, everything) {
+    const config = this.config;
+    const both = hasBoth(everything);
+    const toggled = both && showsPart(config, "show_toggle");
+    const scope = (toggled ? this.picked : void 0) ?? config.scope ?? "all";
+    const prices = both && scope === "changing" ? changingOnly(everything) : everything;
+    const digits = priceDigits([...everything.known, ...everything.ahead]);
+    const price = (value) => this.number(value, digits);
+    const current = slotAt(prices.known, this.now);
+    const { from, to } = range(
+      prices.known,
+      this.now,
+      config.hours_past ?? DEFAULT_HOURS_PAST,
+      config.hours_future ?? void 0,
+      this.zone()
+    );
+    const predictions = showsPart(config, "show_match") ? matched(prices, from, to) : [];
+    const miss = predictions.length ? meanMiss(prices, from, to) : void 0;
+    const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
+    const ahead = showsPart(config, "show_prediction") ? this.limited(prices.ahead) : [];
+    const name = config.title || site.name;
+    return b2`
+            <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
+                <div class="content">
+                    <div class="part header">
+                        <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
+                        <span class="name" title=${name}>${name}</span>
+                        ${current ? b2`<span class="when">${this.slotLabel(current, false)}</span>` : A}
+                    </div>
+                    ${toggled ? b2`<div class="part toggle" role="group">
+                                  ${SCOPES.map(
+      (value) => b2`<button
+                                              type="button"
+                                              class=${value === scope ? "on" : ""}
+                                              aria-pressed=${value === scope}
+                                              @click=${() => {
+        this.picked = value;
+        this.pointed = void 0;
+      }}
+                                          >
+                                              ${value === "all" ? this.text("card.total") : everything.parts.filter((part) => part.moves).map((part) => part.name).join(", ")}
+                                          </button>`
+    )}
+                              </div>` : A}
+                    ${showsPart(config, "show_current") || showsPart(config, "show_split") && prices.parts.length > 1 ? b2`<div class="part now">
+                                  ${showsPart(config, "show_current") ? b2`<div class="current">
+                                                <span style=${current && this.tinted() ? `color: ${this.threshold(current)}` : A}
+                                                    >${current ? price(current.total) : "\u2013"}</span
+                                                >
+                                                <small>${site.price_unit}</small>
+                                            </div>` : A}
+                                  ${showsPart(config, "show_split") && prices.parts.length > 1 ? b2`<div class="split">
+                                                ${prices.parts.map(
+      (part, index) => b2`${index ? " \xB7 " : ""}${part.name}
+                                                            <b>${current ? price(current.prices[part.id] ?? 0) : "\u2013"}</b>`
+    )}
+                                            </div>` : A}
+                              </div>` : A}
+                    ${this.chart("known", site, prices, within(prices.known, from, to), predictions, from, to, digits)}
+                    ${miss === void 0 ? A : b2`<div class="part line">
+                                  <span title=${this.text("card.miss")}>${this.text("card.miss")}</span
+                                  ><b>${price(miss)} ${site.price_unit}</b>
+                              </div>`}
+                    ${facts ? b2`<div class="part tiles">
+                                  ${this.tile("card.cheapest", price(facts.cheapest.total), [facts.cheapest], facts.cheapest)}
+                                  ${this.tile("card.mean", price(facts.average), facts.left)}
+                                  ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
+                              </div>` : A}
+                    ${ahead.length ? this.chart("ahead", site, prices, ahead, [], ahead[0].start, ahead.at(-1).end, digits) : A}
+                    ${showsPart(config, "show_price_legend") ? this.legend(site, prices, predictions.length > 0, price) : A}
+                </div>
+            </ha-card>
+        `;
+  }
+  /** The prediction's first days, as many as are set. */
+  limited(ahead) {
+    const days = this.config?.prediction_days;
+    if (!days || !ahead.length) {
+      return ahead;
+    }
+    const end = shift("day", periodStart("day", ahead[0].start, this.zone()), days, this.zone());
+    return ahead.filter((slot) => slot.start < end);
+  }
+  /** Whether there are thresholds to colour the figures by. */
+  tinted() {
+    return this.config?.color_by === "thresholds" && sortedThresholds(this.config.thresholds).length > 0;
+  }
+  /** A figure of some slots, tinted by the threshold their mean reaches. A `slot` says when it is. */
+  tile(label, value, slots, slot) {
+    const tinted = this.tinted();
+    const color = thresholdColor(
+      sortedThresholds(this.config?.thresholds),
+      meanPrice(slots, (one) => this.judgedPrice(one))
+    );
+    const when = slot ? this.slotStart(slot) : "";
+    return b2`<div class="tile ${tinted ? "tinted" : ""}" style=${tinted ? `--tint: ${color}` : A}>
+            <span title=${this.text(label)}>${this.text(label)}</span><b>${value} <small>${this.site.price_unit}</small></b
+            ><span title=${when}>${when}</span>
+        </div>`;
+  }
+  chart(name, site, prices, slots, predictions, from, to, digits) {
+    const high = (slot) => Math.max(slot.total, this.stack(prices, slot).up);
+    const low = (slot) => Math.min(slot.total, -this.stack(prices, slot).down);
+    const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
+    const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
+    const step2 = niceUp((top + bottom) / 3);
+    const above = step2 ? Math.ceil(top / step2 - 1e-9) : 0;
+    const below = step2 ? Math.floor(bottom / step2 + 1e-9) : 0;
+    const ticks = Array.from({ length: above + below + 1 }, (_2, index) => above - index);
+    const span = above * step2 + bottom || 1;
+    const place = (value) => (above * step2 - value) / span * 100;
+    const edge = (tick) => place(tick * step2) < 0.01 || place(tick * step2) > 99.99;
+    const across = (at) => (at - from) / (to - from) * 1e3;
+    const gap = slots.length < DENSE_FROM ? 0.16 : 0;
+    const pointed = this.pointed?.chart === name ? slots.find((slot) => slot.start === this.pointed.start) : void 0;
+    const label = this.text(name === "known" ? "card.price_chart" : "card.prediction_chart");
+    const numbers = ticks.map((tick) => this.number(tick * step2, 0, decimals(step2)));
+    return b2`<div class="part chart ${name}" style="--scale: ${scaleWidth([...numbers, "7,5"])}">
+            ${name === "ahead" ? b2`<div class="line">
+                          <span>${this.text("card.prediction")}</span><span>${this.day(from)} – ${this.day(to - 1)}</span>
+                      </div>` : A}
+            <div class="frame">
+                <div class="scale" aria-hidden="true">
+                    <span class="unit">${site.price_unit}</span>
+                    ${step2 ? ticks.map((tick, index) => b2`<span style="top: ${place(tick * step2)}%">${numbers[index]}</span>`) : A}
+                </div>
+                <div
+                    class="plot"
+                    role="img"
+                    aria-label=${label}
+                    @pointerdown=${(event) => this.point(event, name, slots, from, to)}
+                    @pointermove=${(event) => this.point(event, name, slots, from, to)}
+                    @pointerleave=${(event) => {
+      if (event.pointerType !== "touch") {
+        this.pointed = void 0;
+      }
+    }}
+                >
+                    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                        ${ticks.filter((tick) => !edge(tick)).map((tick) => {
+      const y3 = place(tick * step2);
+      return w`<line class="grid ${tick === 0 ? "zero" : ""}" x1="0" x2="1000" y1=${y3} y2=${y3} />`;
+    })}
+                        ${this.midnights(from, to).map(
+      (at) => w`<line class="midnight" x1=${across(at)} x2=${across(at)} y1="0" y2="100" />`
+    )}
+                        ${slots.map((slot) => {
+      const start = across(Math.max(slot.start, from));
+      const width = (across(Math.min(slot.end, to)) - start) * (1 - gap);
+      const past = name === "known" && slot.end <= this.now;
+      return w`<g class="${past ? "past" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
+    })}
+                        ${pointed ? w`<rect class="pointed" x=${across(Math.max(pointed.start, from))} y="0" height="100"
+                                      width=${across(Math.min(pointed.end, to)) - across(Math.max(pointed.start, from))} />` : A}
+                        ${this.predictedLine(predictions, across, place)}
+                        ${this.now >= from && this.now < to ? w`<line class="now-line" x1=${across(this.now)} x2=${across(this.now)} y1="0" y2="100" />` : A}
+                    </svg>
+                    ${pointed ? this.tip(name, prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
+                </div>
+            </div>
+            <div class="axis" aria-hidden="true">
+                ${this.axis(from, to).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
+            </div>
+        </div>`;
+  }
+  /** How far a bar's parts reach over and under zero. Unsplit, it is the total alone. */
+  stack(prices, slot) {
+    if (!this.splits()) {
+      return { up: Math.max(slot.total, 0), down: Math.max(-slot.total, 0) };
+    }
+    const values = prices.stacked.map((part) => slot.prices[part.id] ?? 0);
+    return {
+      up: values.reduce((sum, value) => sum + Math.max(value, 0), 0),
+      down: values.reduce((sum, value) => sum + Math.max(-value, 0), 0)
+    };
+  }
+  splits() {
+    return this.config?.color_by !== "thresholds" || Boolean(this.config.split_thresholds);
+  }
+  /** A part's colour in a slot's bar. */
+  color(prices, slot, part) {
+    if (this.config?.color_by !== "thresholds") {
+      return part.color;
+    }
+    const judged = this.judged(prices);
+    const others = prices.parts.filter((other) => !judged.includes(other));
+    if (this.config.grey_others && others.includes(part)) {
+      return shade("var(--secondary-text-color)", others.indexOf(part) + 1);
+    }
+    const place = this.config.grey_others ? judged.indexOf(part) : prices.parts.indexOf(part);
+    return shade(this.threshold(slot), place);
+  }
+  /** The parts the thresholds judge: the element chosen, otherwise the ones a price sensor moves, as the rest hardly change. */
+  judged(prices) {
+    const chosen = prices.parts.filter((part) => part.id === this.config?.threshold_element);
+    return chosen.length ? chosen : prices.parts.filter((part) => part.moves);
+  }
+  /** The threshold's colour of a slot, by the element chosen or by the site's whole price, whatever is shown of it. */
+  threshold(slot) {
+    return thresholdColor(sortedThresholds(this.config?.thresholds), this.judgedPrice(slot));
+  }
+  judgedPrice(slot) {
+    const judged = this.config?.threshold_element;
+    return judged && judged in slot.prices ? slot.prices[judged] : slot.whole;
+  }
+  bar(prices, slot, x2, width, place) {
+    const rect = (low, high, color) => w`<rect x=${x2} width=${width} y=${place(high)} height=${place(low) - place(high)} style="fill: ${color}" />`;
+    if (!this.splits()) {
+      const color = this.threshold(slot);
+      return [rect(Math.min(slot.total, 0), Math.max(slot.total, 0), color)];
+    }
+    let up = 0;
+    let down = 0;
+    const rects = prices.stacked.map((part) => {
+      const value = slot.prices[part.id] ?? 0;
+      const color = this.color(prices, slot, part);
+      if (value >= 0) {
+        up += value;
+        return rect(up - value, up, color);
+      }
+      down += value;
+      return rect(down, down - value, color);
+    });
+    const y3 = place(slot.total);
+    return up > 0 && down < 0 ? [...rects, w`<line class="net" x1=${x2} x2=${x2 + width} y1=${y3} y2=${y3} />`] : rects;
+  }
+  /** What was predicted, as steps, broken where a stretch has no prediction. */
+  predictedLine(predictions, across, place) {
+    if (!predictions.length) {
+      return A;
+    }
+    let end;
+    const path = predictions.map((prediction) => {
+      const y3 = place(prediction.total).toFixed(2);
+      const step2 = `${end === prediction.start ? "L" : "M"}${across(prediction.start).toFixed(2)} ${y3}L${across(prediction.end).toFixed(2)} ${y3}`;
+      end = prediction.end;
+      return step2;
+    }).join("");
+    return w`<path class="predicted-edge" d=${path} /><path class="predicted" d=${path} />`;
+  }
+  tip(name, prices, slot, predictions, from, digits, across) {
+    const price = (value) => this.number(value, digits);
+    const predicted = slotAt(predictions, Math.max(slot.start, from));
+    const difference = predicted ? slot.total - predicted.total : 0;
+    const side = across < 0.5 ? `left: ${across * 100 + 2}%` : `right: ${(1 - across) * 100 + 2}%`;
+    const total = this.text(name === "ahead" ? "card.prediction" : "card.total");
+    return b2`<div class="tip" style=${side} aria-hidden="true">
+            <b>${this.slotLabel(slot, true)}</b>
+            <span><span>${total}</span><b>${price(slot.total)}</b></span>
+            ${prices.parts.length > 1 ? prices.parts.map(
+      (part) => b2`<span
+                                  ><span
+                                      >${this.splits() ? b2`<i class="dot" style="background: ${this.color(prices, slot, part)}"></i>` : A}${part.name}</span
+                                  ><span>${price(slot.prices[part.id] ?? 0)}</span></span
+                              >`
+    ) : A}
+            ${predicted ? b2`<span class="rule"><span>${this.text("card.predicted")}</span><span>${price(predicted.total)}</span></span>
+                          <span
+                              ><span>${this.text("card.difference")}</span
+                              ><span>${difference < 0 ? "\u2212" : "+"}${price(Math.abs(difference))}</span></span
+                          >` : A}
+        </div>`;
+  }
+  legend(site, prices, predicted, price) {
+    const entries = [];
+    if (this.config?.color_by === "thresholds") {
+      const sorted = sortedThresholds(this.config.thresholds);
+      if (sorted.length > 1) {
+        const limit = (value) => Number.isInteger(value) ? this.number(value, 0) : price(value);
+        sorted.forEach((threshold, index) => {
+          const next = sorted[index + 1]?.value;
+          const name = index === 0 ? this.text("card.below").replace("{value}", limit(next)) : next === void 0 ? this.text("card.above").replace("{value}", `${limit(threshold.value)} ${site.price_unit}`) : `${limit(threshold.value)}\u2013${limit(next)}`;
+          entries.push({ color: thresholdColor(sorted, threshold.value), name });
+        });
+      }
+      if (this.splits() && prices.parts.length > 1) {
+        const judged = this.judged(prices);
+        const named = this.config.grey_others ? prices.parts.filter((part) => !judged.includes(part)) : prices.parts;
+        named.forEach(
+          (part, index) => entries.push({
+            color: shade("var(--secondary-text-color)", this.config?.grey_others ? index + 1 : index),
+            name: part.name
+          })
+        );
+      }
+    } else if (prices.parts.length > 1) {
+      entries.push(...prices.parts);
+    }
+    if (!entries.length && !predicted) {
+      return A;
+    }
+    return b2`<div class="part legend">
+            ${entries.map((entry) => b2`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name}</span>`)}
+            ${predicted ? b2`<span><i class="dash"></i>${this.text("card.predicted")}</span>` : A}
+        </div>`;
+  }
+  /** Follows a mouse over the bars, and a finger from its touch on. */
+  point(event, chart, slots, from, to) {
+    const plot = event.currentTarget.getBoundingClientRect();
+    const at = from + (event.clientX - plot.left) / plot.width * (to - from);
+    const slot = slotAt(slots, at);
+    this.pointed = slot && { chart, start: slot.start };
+  }
+  midnights(from, to) {
+    const found = [];
+    for (let at = shift("day", periodStart("day", from, this.zone()), 1, this.zone()); at < to; at = shift("day", at, 1, this.zone())) {
+      found.push(at);
+    }
+    return found;
+  }
+  /** The hours under the bars, with the day's name at midnight. Over four days or more, the days' names in their middles. */
+  axis(from, to) {
+    const zone = this.zone();
+    if (to - from >= 4 * DAY_MS2) {
+      const bounds = [from, ...this.midnights(from, to), to];
+      return bounds.slice(1).map((end, index) => ({ start: bounds[index], end })).filter(({ start, end }) => end - start > (to - from) / 16).map(({ start, end }) => ({ at: (start + end) / 2, label: this.format(start, { weekday: "short" }) }));
+    }
+    const step2 = [1, 2, 3, 6, 12].find((hours) => (to - from) / (hours * HOUR_MS3) <= 8) ?? 24;
+    const ticks = [];
+    const first = periodStart("hour", from, zone);
+    for (let at = first < from ? first + HOUR_MS3 : first; at < to; at += HOUR_MS3) {
+      const hour = hourOf(at, zone);
+      if (hour % step2 === 0) {
+        ticks.push({ at, label: this.format(at, hour === 0 ? { weekday: "short" } : { hour: "numeric" }) });
+      }
+    }
+    return ticks;
+  }
+  /** A slot's times, its day alone when it lasts one. */
+  slotLabel(slot, day) {
+    if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
+      return this.day(slot.start);
+    }
+    const time = { hour: "2-digit", minute: "2-digit" };
+    const times = `${this.format(slot.start, time)}\u2013${this.format(slot.end, time)}`;
+    return day ? `${this.day(slot.start)} ${times}` : times;
+  }
+  /** When a slot starts, with its day unless it is today. */
+  slotStart(slot) {
+    if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
+      return this.day(slot.start);
+    }
+    const time = this.format(slot.start, { hour: "2-digit", minute: "2-digit" });
+    const today = periodStart("day", slot.start, this.zone()) === periodStart("day", this.now, this.zone());
+    return today ? time : `${this.format(slot.start, { weekday: "short" })} ${time}`;
+  }
+  day(at) {
+    return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
+  }
+  format(at, options) {
+    return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+  }
+  number(value, digits, most = digits) {
+    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
+  }
+  /** Home Assistant's own zone, which the prices are read in. */
+  zone() {
+    return this.hass?.config?.time_zone;
+  }
+  language(hass = this.hass) {
+    return hass?.locale?.language ?? hass?.language ?? browserLanguage();
+  }
+  text(key) {
+    return translate(this.language(), key);
+  }
+  async read() {
+    const hass = this.hass;
+    const entry = this.config?.site;
+    if (!hass?.callWS || !entry || !this.isConnected) {
+      return;
+    }
+    const read2 = ++this.reads;
+    this.asked = Date.now();
+    try {
+      const [site, rows] = await Promise.all([
+        hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }),
+        hass.callWS({ type: `${DOMAIN}/prices`, entry_id: entry })
+      ]);
+      if (read2 !== this.reads) {
+        return;
+      }
+      this.site = site;
+      this.rows = rows;
+      this.failed = void 0;
+      this.now = Date.now();
+    } catch (error) {
+      if (read2 !== this.reads) {
+        return;
+      }
+      this.failed = error?.code === "not_found" ? "not_found" : "unavailable";
+    }
+  }
+  /** The height the parts need, from the settings alone. The charts count for the least they are held to. */
+  minimumHeight() {
+    const config = this.config;
+    const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsPart(config, "show_split") ? SPLIT_HEIGHT : 0);
+    const parts = [HEADER_HEIGHT, UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT];
+    if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
+    if (current) parts.push(current);
+    if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
+    if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
+    if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
+    if (showsPart(config, "show_price_legend")) parts.push(LEGEND_HEIGHT);
+    return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+  }
+  /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
+  held() {
+    return heightStyle(this.config ?? {}, this.layout, this.minimumHeight()) !== "";
+  }
+  updated() {
+    const card = this.renderRoot.querySelector("ha-card");
+    if (card && this.isConnected) {
+      this.resizes?.observe(card);
+      this.measureSoon();
+    }
+  }
+  measureSoon() {
+    cancelAnimationFrame(this.frame ?? 0);
+    this.frame = requestAnimationFrame(() => this.fillRows());
+  }
+  /**
+   * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
+   * with `row_step: half`, so the cards under it stay on the rows. The charts take the room left over.
+   */
+  fillRows() {
+    const card = this.renderRoot.querySelector("ha-card");
+    const content = card?.querySelector(":scope > .content");
+    if (!card || !content || !card.clientWidth) {
+      return;
+    }
+    const scale2 = drawnScale(card);
+    const parts = [...content.children];
+    const style = getComputedStyle(card);
+    const heights = parts.map(
+      (part) => part.classList.contains("chart") ? UNIT_HEIGHT + AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT) : part.classList.contains("legend") ? part.scrollHeight : part.getBoundingClientRect().height / scale2
+    );
+    const needed = heights.reduce((sum, height) => sum + height, 0) + GAP * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
+    const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
+    if (!limit) {
+      this.filled = 0;
+      return;
+    }
+    this.filled = filledHeight(needed, this.config ?? {}, limit);
+  }
+  cardClass() {
+    return this.held() ? "held" : "";
+  }
+  cardStyle() {
+    return filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
+  }
+  static get styles() {
+    return [
+      fadeStyles,
+      plotStyles,
+      i`
+                ha-card {
+                    /* A popup may reach over the card's edge, so nothing is cut. */
+                    transition: none;
+                    display: flex;
+                    flex-direction: column;
+                    box-sizing: border-box;
+                }
+                .content {
+                    flex: 1 0 auto;
+                    display: flex;
+                    flex-direction: column;
+                    gap: ${GAP}px;
+                    padding: ${PADDING}px;
+                    box-sizing: border-box;
+                }
+                /* Held lower than its parts, the card draws its charts lower, and scrolls its legend. */
+                .held .content {
+                    flex: 1 1 auto;
+                    min-height: 0;
+                }
+                .part {
+                    flex: none;
+                }
+                .header {
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    height: ${HEADER_HEIGHT}px;
+                    --mdc-icon-size: 22px;
+                    color: var(--state-icon-color, var(--secondary-text-color));
+                }
+                .name {
+                    flex: 1;
+                    min-width: 0;
+                    font-size: 16px;
+                    font-weight: 500;
+                    color: var(--primary-text-color);
+                }
+                .name,
+                .split,
+                .line span,
+                .tile span {
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
+                .when {
+                    flex: none;
+                    font-size: 12px;
+                    color: var(--secondary-text-color);
+                }
+                b {
+                    font-weight: 500;
+                    color: var(--primary-text-color);
+                }
+                .toggle {
+                    display: flex;
+                    height: ${TOGGLE_HEIGHT}px;
+                    box-sizing: border-box;
+                    border: 1px solid var(--divider-color);
+                    border-radius: 14px;
+                    overflow: hidden;
+                }
+                .toggle button {
+                    flex: 1 1 0;
+                    min-width: 0;
+                    padding: 0 8px;
+                    border: 0;
+                    background: none;
+                    font: inherit;
+                    font-size: 12px;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    color: var(--secondary-text-color);
+                }
+                .toggle button.on {
+                    color: var(--primary-color);
+                    font-weight: 500;
+                    background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+                }
+                .toggle button:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: -2px;
+                }
+                .current {
+                    height: ${CURRENT_HEIGHT}px;
+                    line-height: ${CURRENT_HEIGHT}px;
+                    font-size: 32px;
+                    font-weight: 500;
+                    white-space: nowrap;
+                    font-variant-numeric: tabular-nums;
+                }
+                .current small {
+                    font-size: 14px;
+                    color: var(--secondary-text-color);
+                }
+                .split {
+                    height: ${SPLIT_HEIGHT}px;
+                    line-height: ${SPLIT_HEIGHT}px;
+                    font-size: 12px;
+                    color: var(--secondary-text-color);
+                }
+                .line {
+                    flex: none;
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 8px;
+                    height: ${LABEL_HEIGHT}px;
+                    line-height: ${LABEL_HEIGHT}px;
+                    font-size: 12px;
+                    color: var(--secondary-text-color);
+                }
+                .line b {
+                    flex: none;
+                }
+                .tiles {
+                    display: grid;
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    gap: 8px;
+                }
+                .tile {
+                    height: ${TILES_HEIGHT}px;
+                    box-sizing: border-box;
+                    padding: 5px 8px;
+                    border-radius: 4px;
+                    border: 1px solid var(--plot-border);
+                    background: var(--plot-ground);
+                    display: flex;
+                    flex-direction: column;
+                    font-size: 11px;
+                    line-height: 15px;
+                    color: var(--secondary-text-color);
+                }
+                .tile.tinted {
+                    border-color: color-mix(in srgb, var(--tint) 45%, transparent);
+                    background: color-mix(in srgb, var(--tint) 16%, transparent);
+                }
+                .tile small {
+                    font-size: 10px;
+                    font-weight: 400;
+                    color: var(--secondary-text-color);
+                }
+                /* The unit wraps out of view when it doesn't fit beside its number. */
+                .tile b {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: baseline;
+                    column-gap: 3px;
+                    flex: none;
+                    height: 18px;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    font-size: 14px;
+                    line-height: 18px;
+                    font-variant-numeric: tabular-nums;
+                }
+                .chart {
+                    display: flex;
+                    flex-direction: column;
+                    flex: 5 1 ${UNIT_HEIGHT + KNOWN_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${UNIT_HEIGHT + KNOWN_LEAST + AXIS_HEIGHT}px;
+                }
+                .chart.ahead {
+                    flex: 3 1 ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
+                    min-height: ${LABEL_HEIGHT + UNIT_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
+                }
+                .frame {
+                    flex: 1 1 0;
+                    min-height: 0;
+                    display: flex;
+                    padding-top: ${UNIT_HEIGHT}px;
+                }
+                .scale {
+                    position: relative;
+                    flex: none;
+                    width: var(--scale);
+                    font-size: 10.5px;
+                    font-variant-numeric: tabular-nums;
+                    line-height: 14px;
+                    color: var(--secondary-text-color);
+                    white-space: nowrap;
+                }
+                .scale span {
+                    position: absolute;
+                    left: 0;
+                    transform: translateY(-50%);
+                }
+                .scale .unit {
+                    top: -14px;
+                    left: 100%;
+                    right: auto;
+                    transform: none;
+                }
+                .plot {
+                    position: relative;
+                    flex: 1 1 0;
+                    min-width: 0;
+                    box-sizing: border-box;
+                    border: 1px solid var(--plot-border);
+                    border-radius: var(--plot-radius);
+                    background: var(--plot-ground);
+                    cursor: crosshair;
+                    touch-action: pan-y;
+                }
+                .plot svg {
+                    position: absolute;
+                    inset: 0;
+                    width: 100%;
+                    height: 100%;
+                    display: block;
+                    /* The plot's own edge is outside it. */
+                    border-radius: calc(var(--plot-radius) - 1px);
+                }
+                .plot line,
+                .plot path {
+                    vector-effect: non-scaling-stroke;
+                }
+                .grid {
+                    stroke: var(--plot-grid);
+                    stroke-width: 1;
+                }
+                .grid.zero {
+                    stroke: var(--secondary-text-color);
+                }
+                .net {
+                    stroke: var(--primary-text-color);
+                    stroke-width: 1.5;
+                }
+                /* Without gaps, or the bars' smoothed edges would show as stripes. */
+                .dense {
+                    shape-rendering: crispEdges;
+                }
+                .midnight {
+                    stroke: var(--plot-border);
+                    stroke-width: 1;
+                    stroke-dasharray: 2 3;
+                }
+                .past {
+                    opacity: 0.42;
+                }
+                .chart.ahead g {
+                    opacity: 0.75;
+                }
+                .pointed {
+                    fill: var(--primary-text-color);
+                    opacity: 0.16;
+                }
+                .predicted,
+                .predicted-edge {
+                    fill: none;
+                    stroke: var(--utility-price-predicted-color, var(--primary-text-color));
+                    stroke-width: 1.4;
+                    stroke-dasharray: 4 2;
+                }
+                /* A ground of the card's own colour under the line, which shows it on a bar of any colour. */
+                .predicted-edge {
+                    stroke: var(--card-background-color, #fff);
+                    stroke-width: 3;
+                    stroke-dasharray: none;
+                    opacity: 0.6;
+                }
+                .now-line {
+                    stroke: var(--primary-text-color);
+                    stroke-width: 1.5;
+                }
+                .axis {
+                    flex: none;
+                    position: relative;
+                    margin-left: var(--scale);
+                    font-variant-numeric: tabular-nums;
+                    box-sizing: border-box;
+                    height: ${AXIS_HEIGHT}px;
+                    padding-top: 4px;
+                    font-size: 10.5px;
+                    line-height: 14px;
+                    color: var(--secondary-text-color);
+                }
+                .axis span {
+                    position: absolute;
+                    transform: translateX(-50%);
+                    white-space: nowrap;
+                }
+                .tip {
+                    position: absolute;
+                    top: 4px;
+                    z-index: 1;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 2px;
+                    min-width: 130px;
+                    max-width: 60%;
+                    padding: 6px 8px;
+                    border-radius: 8px;
+                    background: var(--card-background-color, var(--ha-card-background));
+                    border: 1px solid var(--divider-color);
+                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+                    font-size: 11px;
+                    line-height: 15px;
+                    pointer-events: none;
+                    white-space: nowrap;
+                }
+                .tip > span {
+                    display: flex;
+                    justify-content: space-between;
+                    gap: 12px;
+                    color: var(--secondary-text-color);
+                }
+                .tip > span > :first-child {
+                    display: flex;
+                    min-width: 0;
+                    white-space: normal;
+                }
+                .tip > span > :last-child {
+                    flex: none;
+                }
+                .tip .rule {
+                    margin-top: 2px;
+                    padding-top: 3px;
+                    border-top: 1px solid var(--divider-color);
+                }
+                .tip .dot {
+                    flex: none;
+                    margin: 4px 5px 0 0;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 2px;
+                }
+                .legend {
+                    display: flex;
+                    flex-wrap: wrap;
+                    column-gap: 14px;
+                    font-size: 12px;
+                    line-height: ${LEGEND_HEIGHT}px;
+                    color: var(--secondary-text-color);
+                }
+                .held .legend {
+                    flex: 0 1 auto;
+                    min-height: ${LEGEND_HEIGHT}px;
+                    overflow-y: auto;
+                    scrollbar-width: thin;
+                    scrollbar-gutter: stable;
+                }
+                .legend .dot {
+                    display: inline-block;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 3px;
+                    margin-right: 6px;
+                }
+                .dash {
+                    display: inline-block;
+                    width: 14px;
+                    margin-right: 6px;
+                    vertical-align: middle;
+                    border-top: 1.5px dashed var(--utility-price-predicted-color, var(--primary-text-color));
+                }
+            `
+    ];
+  }
+};
+__decorateClass([
+  n4({ attribute: false })
+], UtilityPriceCard.prototype, "hass", 2);
+__decorateClass([
+  n4({ attribute: false })
+], UtilityPriceCard.prototype, "layout", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "config", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "site", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "rows", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "failed", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "now", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "pointed", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "picked", 2);
+__decorateClass([
+  r5()
+], UtilityPriceCard.prototype, "filled", 2);
+var px = (value) => Number.parseFloat(value) || 0;
+if (!customElements.get("utility-price-card")) {
+  const registry = window;
+  registry.customCards = registry.customCards ?? [];
+  registry.customCards.push({
+    type: "utility-price-card",
+    name: translate(browserLanguage(), "common.price_name"),
+    description: translate(browserLanguage(), "common.price_description"),
+    documentationURL: "https://github.com/jesmak/utility_cost_tracker#utility-price-card",
+    preview: true
+  });
+  customElements.define("utility-price-card", UtilityPriceCard);
+}
+
+// src/utility-cost-card.ts
+var HOUR_MS4 = 36e5;
+var DENSE_FROM2 = 40;
+var BAR_HOURS = { hour: 1, day: 24, week: 168 };
+var PADDING2 = 16;
+var GAP2 = 12;
+var HEADER_HEIGHT2 = 24;
 var COMPACT_HEIGHT = 40;
 var COMPACT_NARROW_HEIGHT = 60;
 var PERIODS_HEIGHT = 28;
 var EARLIER_HEIGHT = 36;
-var LABEL_HEIGHT = 18;
+var LABEL_HEIGHT2 = 18;
 var TOTAL_HEIGHT = 40;
 var CONSUMPTION_HEIGHT = 18;
 var SIDES_HEIGHT = 18;
@@ -1780,7 +3223,7 @@ var AGAINST_HEIGHT = 8;
 var CHART_HEIGHT = 120;
 var CHART_PART_HEIGHT = CHART_HEIGHT + 18 + 16;
 var CHART_LEAST_HEIGHT = 76;
-var LEGEND_HEIGHT = 20;
+var LEGEND_HEIGHT2 = 20;
 var LIST_HEIGHT = 48;
 var UtilityCostCard = class extends i4 {
   constructor() {
@@ -2256,7 +3699,7 @@ var UtilityCostCard = class extends i4 {
     const fees = bill.elements.flatMap((element) => element.items).filter((item) => !inPeriod(item.item, part)).reduce((sum2, item) => sum2 + item.value, 0);
     const tallest = Math.max(top, bottom);
     const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
-    const rates = (view.line ?? []).filter((point) => point.end > point.start).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS3 / (point.end - point.start) }));
+    const rates = (view.line ?? []).filter((point) => point.end > point.start).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS4 / (point.end - point.start) }));
     const most = Math.max(...rates.map((point) => point.rate), 0);
     const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
     const hovered = this.hovered === void 0 ? void 0 : columns[this.hovered];
@@ -2271,15 +3714,22 @@ var UtilityCostCard = class extends i4 {
     const rateTop = rate.step * rate.steps || 1;
     const zero = at(0);
     const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
-    const side = (unit, step2, kind) => b2`<div class="scale ${kind}" aria-hidden="true">
+    const numbers = (step2, kind) => step2 ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" || tick > 0).map((tick) => ({ tick, text: this.number(tick * step2, 0, decimals(step2)) })) : [];
+    const costNumbers = numbers(cost.step, "cost");
+    const rateNumbers = numbers(rate.step, "rate");
+    const width = (shown2) => scaleWidth(shown2.map((number) => number.text));
+    const side = (unit, shown2, kind) => b2`<div class="scale ${kind}" aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${step2 ? [...ticks, ...cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" || tick > 0).map((tick) => b2`<span style="bottom: ${at(tick)}%">${this.number(tick * step2, 0, decimals(step2))}</span>`) : A}
+                ${shown2.map(({ tick, text }) => b2`<span style="bottom: ${at(tick)}%">${text}</span>`)}
             </div>`;
-    const dense = columns.length > DENSE_FROM;
+    const dense = columns.length > DENSE_FROM2;
     const gap = dense ? 1 : 2;
-    return b2`<div class="part chart ${most > 0 ? "lined" : ""}">
+    return b2`<div
+            class="part chart ${most > 0 ? "lined" : ""}"
+            style="--scale: ${width(costNumbers)}; --rate-scale: ${width(rateNumbers)}"
+        >
             <div class="plot">
-                ${side(currency, cost.step, "cost")}
+                ${side(currency, costNumbers, "cost")}
                 <div
                     class="bars ${dense ? "dense" : ""}"
                     role="group"
@@ -2288,17 +3738,20 @@ var UtilityCostCard = class extends i4 {
                     @pointerleave=${() => this.hovered = void 0}
                 >
                     ${ticks.map((tick) => b2`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
-                    ${columns.map(({ column, bill: columnBill }) => {
+                    ${columns.map(({ column, bill: columnBill }, index) => {
+      const edge = index === 0 ? "first" : index === columns.length - 1 ? "last" : "";
       const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
       const bars = column.future ? A : cost.below ? this.stacks(site, columnBill, costTop, zero) : this.segments(site, columnBill.segments, costTop, "height", false);
       return opens && !column.future ? b2`<button
                                   type="button"
-                                  class="column ${column.current ? "current" : ""}"
+                                  class="column ${edge} ${column.current ? "current" : ""}"
                                   aria-label=${label}
                                   @click=${() => this.open(part, column.start)}
                               >
                                   ${bars}
-                              </button>` : b2`<div class="column ${column.current ? "current" : ""}" role="img" aria-label=${label}>${bars}</div>`;
+                              </button>` : b2`<div class="column ${edge} ${column.current ? "current" : ""}" role="img" aria-label=${label}>
+                                  ${bars}
+                              </div>`;
     })}
                     ${most > 0 ? b2`<svg
                                   class="usage-line"
@@ -2314,7 +3767,7 @@ var UtilityCostCard = class extends i4 {
                               </svg>` : A}
                     ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered / columns.length) : A}
                 </div>
-                ${most > 0 ? side(this.rateUnit(site), rate.step, "rate") : A}
+                ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : A}
             </div>
             <div class="axis">
                 ${this.axis(view, part).map(
@@ -2382,7 +3835,7 @@ var UtilityCostCard = class extends i4 {
   /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's week. */
   open(part, start) {
     const zone = this.zone();
-    const span = { hour: HOUR_MS3, day: 24 * HOUR_MS3, week: 7 * 24 * HOUR_MS3 }[part];
+    const span = { hour: HOUR_MS4, day: 24 * HOUR_MS4, week: 7 * 24 * HOUR_MS4 }[part];
     this.hovered = void 0;
     this.picked = part;
     this.offset = Math.round((periodStart(part, start, zone) - periodStart(part, Date.now(), zone)) / span);
@@ -2558,9 +4011,9 @@ var UtilityCostCard = class extends i4 {
     const config = this.config;
     const parts = [];
     if (shows(config, "show_periods") || shows(config, "show_earlier")) {
-      parts.push(HEADER_HEIGHT);
+      parts.push(HEADER_HEIGHT2);
       if (shows(config, "show_periods")) parts.push(PERIODS_HEIGHT);
-      parts.push(shows(config, "show_earlier") ? EARLIER_HEIGHT : LABEL_HEIGHT);
+      parts.push(shows(config, "show_earlier") ? EARLIER_HEIGHT : LABEL_HEIGHT2);
       const estimate = shows(config, "show_estimate");
       parts.push(
         TOTAL_HEIGHT + (shows(config, "show_consumption") ? CONSUMPTION_HEIGHT : 0) + (this.twoSided() ? SIDES_HEIGHT : 0) + (estimate && !boxed ? ESTIMATE_LINE_HEIGHT : 0)
@@ -2574,9 +4027,9 @@ var UtilityCostCard = class extends i4 {
     if (shows(config, "show_bill")) {
       parts.push(LIST_HEIGHT);
     } else if (shows(config, "show_legend") && (shows(config, "show_share") || shows(config, "show_chart"))) {
-      parts.push(LEGEND_HEIGHT);
+      parts.push(LEGEND_HEIGHT2);
     }
-    return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + GAP * (parts.length - 1);
+    return 2 * PADDING2 + parts.reduce((sum, part) => sum + part, 0) + GAP2 * (parts.length - 1);
   }
   /**
    * Whether the bill has two sides, costs and income, which give the head a line and the share bar a second bar. Known
@@ -2631,7 +4084,7 @@ var UtilityCostCard = class extends i4 {
     const needed = parts.reduce(
       (sum, part) => sum + (part.classList.contains("list") ? part.scrollHeight : part.classList.contains("chart") ? CHART_PART_HEIGHT : part.getBoundingClientRect().height / scale2),
       0
-    ) + GAP * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
+    ) + GAP2 * (parts.length - 1) + 2 * PADDING2 + px2(style.borderTopWidth) + px2(style.borderBottomWidth);
     const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
     if (!limit) {
       this.filled = 0;
@@ -2650,6 +4103,7 @@ var UtilityCostCard = class extends i4 {
   static get styles() {
     return [
       fadeStyles,
+      plotStyles,
       i`
                 ha-card {
                     container-type: inline-size;
@@ -2665,8 +4119,8 @@ var UtilityCostCard = class extends i4 {
                     flex: 1 0 auto;
                     display: flex;
                     flex-direction: column;
-                    gap: ${GAP}px;
-                    padding: ${PADDING}px;
+                    gap: ${GAP2}px;
+                    padding: ${PADDING2}px;
                     box-sizing: border-box;
                 }
                 /* Held lower than its parts, the card keeps all but the bill or the legend whole, and scrolls that. */
@@ -2730,7 +4184,7 @@ var UtilityCostCard = class extends i4 {
                     display: flex;
                     align-items: center;
                     gap: 8px;
-                    height: ${HEADER_HEIGHT}px;
+                    height: ${HEADER_HEIGHT2}px;
                     --mdc-icon-size: 22px;
                     color: var(--state-icon-color, var(--secondary-text-color));
                 }
@@ -2819,8 +4273,8 @@ var UtilityCostCard = class extends i4 {
                     color: var(--secondary-text-color);
                 }
                 .plain-label {
-                    height: ${LABEL_HEIGHT}px;
-                    line-height: ${LABEL_HEIGHT}px;
+                    height: ${LABEL_HEIGHT2}px;
+                    line-height: ${LABEL_HEIGHT2}px;
                     font-size: 12.5px;
                     color: var(--secondary-text-color);
                 }
@@ -3009,13 +4463,10 @@ var UtilityCostCard = class extends i4 {
                     margin-top: 3px;
                     border-radius: 3px;
                 }
-                .chart {
-                    --scale: 32px;
-                }
                 /* A legend is short, so the bars give way to it first, and it scrolls only when they are at their least. */
                 .held .legend {
                     flex-shrink: 1;
-                    min-height: ${LEGEND_HEIGHT}px;
+                    min-height: ${LEGEND_HEIGHT2}px;
                 }
                 .held .content:has(.legend) .chart {
                     flex-shrink: 1000;
@@ -3037,7 +4488,10 @@ var UtilityCostCard = class extends i4 {
                     display: flex;
                     align-items: flex-end;
                     gap: 2px;
-                    border-bottom: 1px solid var(--divider-color);
+                    box-sizing: border-box;
+                    border: 1px solid var(--plot-border);
+                    border-radius: var(--plot-radius);
+                    background: var(--plot-ground);
                 }
                 .bars.dense {
                     gap: 1px;
@@ -3046,27 +4500,30 @@ var UtilityCostCard = class extends i4 {
                     position: absolute;
                     left: 0;
                     right: 0;
-                    border-top: 1px solid var(--divider-color);
-                    opacity: 0.6;
+                    border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
                 .scale {
                     position: relative;
                     flex: none;
                     width: var(--scale);
+                    font-variant-numeric: tabular-nums;
                     font-size: 10.5px;
                     line-height: 14px;
                     color: var(--secondary-text-color);
                     white-space: nowrap;
                 }
+                .scale.rate {
+                    width: var(--rate-scale);
+                }
                 .scale span {
                     position: absolute;
-                    right: 6px;
+                    left: 0;
                     transform: translateY(50%);
                 }
                 .scale.rate span {
-                    right: auto;
-                    left: 6px;
+                    left: auto;
+                    right: 0;
                 }
                 /* The units are over the bars' ends, in the room above the top line, clear of the steps' numbers. */
                 .scale .unit {
@@ -3091,6 +4548,13 @@ var UtilityCostCard = class extends i4 {
                 .column i {
                     display: block;
                     flex: none;
+                }
+                /* Rounded with the plot's corners, which can't cut them, as its popup reaches over its edge. */
+                .column.first > i:first-child {
+                    border-bottom-left-radius: calc(var(--plot-radius) - 1px);
+                }
+                .column.last > i:first-child {
+                    border-bottom-right-radius: calc(var(--plot-radius) - 1px);
                 }
                 button.column {
                     cursor: pointer;
@@ -3118,7 +4582,6 @@ var UtilityCostCard = class extends i4 {
                 }
                 .grid.zero {
                     border-top-color: var(--secondary-text-color);
-                    opacity: 0.8;
                 }
                 .plot:hover .column:hover {
                     filter: brightness(1.15);
@@ -3207,6 +4670,7 @@ var UtilityCostCard = class extends i4 {
                 .axis {
                     position: relative;
                     margin-left: var(--scale);
+                    font-variant-numeric: tabular-nums;
                     /* The labels sit low in their row, clear of the mark under the part under way. */
                     box-sizing: border-box;
                     height: 18px;
@@ -3222,7 +4686,7 @@ var UtilityCostCard = class extends i4 {
                     white-space: nowrap;
                 }
                 .lined .axis {
-                    margin-right: var(--scale);
+                    margin-right: var(--rate-scale);
                 }
                 .note {
                     height: 16px;
@@ -3391,7 +4855,7 @@ __decorateClass([
 __decorateClass([
   r5()
 ], UtilityCostCard.prototype, "topped", 2);
-var px = (value) => Number.parseFloat(value) || 0;
+var px2 = (value) => Number.parseFloat(value) || 0;
 if (!customElements.get("utility-cost-card")) {
   console.info(
     `%c  UTILITY-COST-CARD 

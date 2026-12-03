@@ -1,0 +1,55 @@
+import type { ScrollIndicatorConfig } from "./fade";
+import type { LovelaceCardConfig } from "./hass";
+import type { Threshold } from "./prices";
+import type { RowStepConfig } from "./rows";
+
+/** The price card's parts, each switched on or off. All are on unless set to false. */
+export const PRICE_PARTS = [
+    "show_toggle",
+    "show_current",
+    "show_split",
+    "show_match",
+    "show_tiles",
+    "show_prediction",
+    "show_price_legend",
+] as const;
+export type PricePart = (typeof PRICE_PARTS)[number];
+
+/** What the bars are coloured by: the elements they are made of, or the price against the thresholds. */
+export type ColorBy = "elements" | "thresholds";
+export const COLOR_BY: ColorBy[] = ["elements", "thresholds"];
+
+/** What is shown: all the site's elements, or the ones a price sensor moves alone. */
+export type Scope = "all" | "changing";
+export const SCOPES: Scope[] = ["all", "changing"];
+
+export const DEFAULT_HOURS_PAST = 6;
+
+export interface UtilityPriceCardConfig
+    extends LovelaceCardConfig, RowStepConfig, ScrollIndicatorConfig, Partial<Record<PricePart, boolean>> {
+    /** The site's config entry. */
+    site?: string;
+    title?: string;
+    /** The hours shown before the current one. */
+    hours_past?: number;
+    /** The hours shown from the current one on. All that is known when left out. */
+    hours_future?: number;
+    /** The most days of the prediction shown, the first day included. All when left out. */
+    prediction_days?: number;
+    color_by?: ColorBy;
+    /** Colours for elements, by their ids: Home Assistant's named colours or any CSS colours. Others keep the theme's. */
+    colors?: Record<string, string>;
+    /** What is shown first, or always without the toggle. */
+    scope?: Scope;
+    thresholds?: Threshold[];
+    /** The element whose price the thresholds judge, by its id. The total when left out. */
+    threshold_element?: string;
+    /** Whether the bars coloured by thresholds are split by element, in shades of the threshold's colour. */
+    split_thresholds?: boolean;
+    /** Whether only the element judged takes the threshold's colour in a split bar, and the others are grey. */
+    grey_others?: boolean;
+}
+
+export function showsPart(config: UtilityPriceCardConfig | undefined, part: PricePart): boolean {
+    return config?.[part] ?? true;
+}

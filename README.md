@@ -98,21 +98,30 @@ Added to a site with Add cost element.
 Added to a site with Add item, which first asks for its kind. Prices per unit are in the site's price unit, and fixed
 fees always in the currency.
 
-| Name               | Kinds            | Description                                                                                                                 | Default  |
-| ------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Name               | all              | Such as Spot price, Margin, Day transfer or Monthly fee.                                                                    | required |
-| Cost element       | all              | The element the item belongs to.                                                                                            | required |
-| Price per unit     | constant         | The price per unit of consumption.                                                                                          | 0        |
-| Price sensor       | sensor           | The sensor with the price.                                                                                                  | required |
-| Multiplier         | sensor           | Turns the sensor's value into the site's price unit, such as 100 from the currency to its hundredths.                       | 1        |
-| Addition           | sensor           | Added to the price after the multiplier.                                                                                    | 0        |
-| Amount             | fixed fee        | The fee per period, in the currency. A negative amount is a credit.                                                         | 0        |
-| Charged every      | fixed fee        | Day, month or year.                                                                                                         | month    |
-| Taxed              | all              | The element's tax rate is added to the item.                                                                                | on       |
-| Price includes tax | all              | The price is typed with tax, the way a contract or bill shows it. Only for a taxed item.                                    | off      |
-| When it applies    | constant, sensor | Always, at set times, or at other times, whenever none of the element's items at set times applies.                         | always   |
-| Separate meter     | constant, sensor | A sub-meter to read instead of the site's meter, such as a car charger's. The site's conversion factor doesn't apply to it. |          |
-| Conversion factor  | constant, sensor | The consumption is multiplied by this before the price, such as 0.9 for wastewater billed on 90 % of the water.             | 1        |
+| Name                    | Kinds            | Description                                                                                                                                                                           | Default  |
+| ----------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Name                    | all              | Such as Spot price, Margin, Day transfer or Monthly fee.                                                                                                                              | required |
+| Cost element            | all              | The element the item belongs to.                                                                                                                                                      | required |
+| Price per unit          | constant         | The price per unit of consumption.                                                                                                                                                    | 0        |
+| Price sensor            | sensor           | The sensor with the price.                                                                                                                                                            | required |
+| Multiplier              | sensor           | Turns the sensor's value into the site's price unit, such as 100 from the currency to its hundredths.                                                                                 | 1        |
+| Addition                | sensor           | Added to the price after the multiplier.                                                                                                                                              | 0        |
+| Price prediction sensor | sensor           | A sensor that lists predicted prices further ahead than the known ones, in one of the shapes of [the price forecast](#the-price-forecast). For the [price card](#utility-price-card). |          |
+| Amount                  | fixed fee        | The fee per period, in the currency. A negative amount is a credit.                                                                                                                   | 0        |
+| Charged every           | fixed fee        | Day, month or year.                                                                                                                                                                   | month    |
+| Taxed                   | all              | The element's tax rate is added to the item.                                                                                                                                          | on       |
+| Price includes tax      | all              | The price is typed with tax, the way a contract or bill shows it. Only for a taxed item.                                                                                              | off      |
+| When it applies         | constant, sensor | Always, at set times, or at other times, whenever none of the element's items at set times applies.                                                                                   | always   |
+| Separate meter          | constant, sensor | A sub-meter to read instead of the site's meter, such as a car charger's. The site's conversion factor doesn't apply to it.                                                           |          |
+| Conversion factor       | constant, sensor | The consumption is multiplied by this before the price, such as 0.9 for wastewater billed on 90 % of the water.                                                                       | 1        |
+
+An item with a price prediction sensor then asks how it gives its prices. On a site with several price sensors, each
+needs a prediction sensor, or the prediction is left out.
+
+| Name                    | Description                                                                          | Default |
+| ----------------------- | ------------------------------------------------------------------------------------ | ------- |
+| Prediction multiplier   | Turns the predicted price into the site's price unit, as the price sensor's own does | 1       |
+| Prediction includes tax | The predicted price has the tax in it, whether or not the price sensor's has         | off     |
 
 An item at set times then asks for the times.
 
@@ -384,6 +393,53 @@ On automatic rows in a sections view, it ends on whole rows, or on half rows wit
 `row_step: half`, and any room left over goes to the chart, or is spread between the parts when there is no chart.
 Held to a height lower than its content, it scrolls the bill, and then draws the chart lower. A card held taller
 has a taller chart. A card held too low for the estimate's box has the estimate as a line under the total.
+
+## Utility price card
+
+A second card, in the same file, for a site with a price sensor whose forecast the integration can read. It shows the
+current price and its elements, the known prices as bars, and the cheapest, average and most expensive of those still
+ahead. Pointing at a bar, or tapping it, shows its prices.
+
+With a price prediction sensor set on the item, it shows the prediction further ahead in a chart of its own, and over
+the known prices a dashed line of what was predicted, with how much it missed by on average. Each prediction is the
+last one seen before the price came out. The integration keeps 7 days of past prices and predictions.
+
+A switch chooses between the site's whole price and the elements a price sensor moves alone.
+
+On an electricity production site the card shows what is paid, without the match, as the prediction is of the total
+cost.
+
+### Price card options
+
+Add **Utility price** from the card picker and choose the site. The options can also be written by hand, and
+`height_mode`, `height` and `max_height` only by hand.
+
+| Option              | Type    | Description                                                                                                                                            | Default    |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| `type`              | string  | `custom:utility-price-card`                                                                                                                            | required   |
+| `site`              | string  | The site's config entry. The editor lists the sites by name                                                                                            | required   |
+| `title`             | string  | The card's title                                                                                                                                       | the site's |
+| `scope`             | string  | What is shown first, or always without the switch. `all` is the whole price, `changing` the elements a price sensor moves alone                        | `all`      |
+| `show_toggle`       | boolean | The switch between the two, on a site with both kinds of elements                                                                                      | `true`     |
+| `show_current`      | boolean | The current price                                                                                                                                      | `true`     |
+| `show_split`        | boolean | The current price by element                                                                                                                           | `true`     |
+| `show_match`        | boolean | What was predicted, as a line over the known prices, and how much it missed by                                                                         | `true`     |
+| `show_tiles`        | boolean | The cheapest, average and most expensive of the known prices still ahead                                                                               | `true`     |
+| `show_prediction`   | boolean | The prediction chart                                                                                                                                   | `true`     |
+| `show_price_legend` | boolean | What the colours mean                                                                                                                                  | `true`     |
+| `hours_past`        | number  | Hours shown before the current one                                                                                                                     | `6`        |
+| `hours_future`      | number  | Hours shown from the current one on. Empty shows all that is known                                                                                     |            |
+| `prediction_days`   | number  | The most days of the prediction shown, the first one included. Empty shows all of it                                                                   |            |
+| `color_by`          | string  | `elements` colours the bars by the elements they are made of, `thresholds` by their price                                                              | `elements` |
+| `colors`            | map     | The elements' colours, as in the [cost card](#colours)                                                                                                 |            |
+| `thresholds`        | list    | Each a `value` in the site's price unit and a `color`. A bar takes the colour of the highest its price reaches                                         |            |
+| `threshold_element` | string  | The id of the element whose price the thresholds judge, whatever the card shows. Empty judges the total                                                |            |
+| `grey_others`       | boolean | In a split bar, only the element judged takes the threshold's colour, and the others are grey. With the total, it is the elements a price sensor moves | `false`    |
+| `split_thresholds`  | boolean | Splits the bars coloured by thresholds by element, in shades of the threshold's colour                                                                 | `false`    |
+
+`height_mode`, `height`, `max_height`, `row_step` and `scroll_indicator` work as in the
+[cost card](#card-options). Held to a height lower than its content, the card draws its charts lower. The dashed line's
+colour is the text's, or the theme's `--utility-price-predicted-color`.
 
 ## Examples
 

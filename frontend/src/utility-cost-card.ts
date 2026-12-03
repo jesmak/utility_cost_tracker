@@ -21,57 +21,18 @@ import type { HomeAssistant } from "./hass";
 import { gridMinRows, heightCardSize, heightMode, heightStyle, validHeight } from "./height";
 import type { HeightConfig } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
+import { plotStyles, scaleWidth } from "./plot";
 import { PARTS, PERIODS, periodStart, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
+import { decimals, niceUp, twoSided } from "./scale";
 import { LINES, SOFT_MAXES, TAX_MODES, shows } from "./types";
 import type { Site, UtilityCostCardConfig } from "./types";
+import "./utility-price-card";
 
 const HOUR_MS = 3_600_000;
 /** A chart with more bars than this has a narrower gap between them. */
 const DENSE_FROM = 40;
-
-/** The smallest of 1, 2, 2.5 and 5 times a power of ten that is at least the value. */
-function niceUp(value: number): number {
-    if (!(value > 0)) {
-        return 0;
-    }
-    const power = 10 ** Math.floor(Math.log10(value));
-    const lead = value / power;
-    // A hair's allowance, as a division can leave 2.0000000001 of what is 2.
-    return (lead <= 1.000001 ? 1 : lead <= 2.000001 ? 2 : lead <= 2.500001 ? 2.5 : lead <= 5.000001 ? 5 : 10) * power;
-}
-
-/** The decimals a scale's numbers need for its step to show, as 0.0005 and 0.001 are both 0.001 at three. */
-function decimals(step: number): number {
-    if (!(step > 0)) {
-        return 0;
-    }
-    const power = Math.floor(Math.log10(step));
-    // A step of 2.5 has one decimal more than its power of ten.
-    const half = Math.abs(step / 10 ** power - 2.5) < 0.001 ? 1 : 0;
-    return Math.min(Math.max(-power + half, 0), 6);
-}
-
-/** A scale of two to four round steps that reaches the value. */
-function scale(value: number): { step: number; steps: number } {
-    const step = niceUp(value / 3);
-    return { step, steps: step ? Math.max(Math.ceil(value / step - 1e-9), 2) : 2 };
-}
-
-/**
- * A scale of round steps from `bottom` under zero to `top` over it, about three in all, with at least one on each side
- * that has anything. `below` is the steps under zero, none without a bottom.
- */
-function twoSided(top: number, bottom: number): { step: number; steps: number; below: number } {
-    if (!(bottom > 0)) {
-        return { ...scale(top), below: 0 };
-    }
-    const step = niceUp((top + bottom) / 3);
-    const above = top > 0 ? Math.ceil(top / step - 1e-9) : 0;
-    const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
-    return { step, steps: Math.max(above + below, 2), below };
-}
 
 /** A bar's length in hours, roughly, which is close enough for a soft max. */
 const BAR_HOURS = { hour: 1, day: 24, week: 168 } as const;
@@ -721,23 +682,29 @@ export class UtilityCostCard extends LitElement {
             new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency })
                 .formatToParts(0)
                 .find((piece) => piece.type === "currency")?.value ?? site.currency;
-        const side = (unit: string, step: number, kind: string) =>
+        // The consumption has no steps under zero.
+        const numbers = (step: number, kind: string) =>
+            step
+                ? [...ticks, ...(kind === "cost" && cost.below ? [-cost.below] : [])]
+                      .filter((tick) => kind === "cost" || tick > 0)
+                      .map((tick) => ({ tick, text: this.number(tick * step, 0, decimals(step)) }))
+                : [];
+        const costNumbers = numbers(cost.step, "cost");
+        const rateNumbers = numbers(rate.step, "rate");
+        const width = (shown: { text: string }[]) => scaleWidth(shown.map((number) => number.text));
+        const side = (unit: string, shown: { tick: number; text: string }[], kind: string) =>
             html`<div class="scale ${kind}" aria-hidden="true">
                 <span class="unit">${unit}</span>
-                ${
-                    step
-                        ? [...ticks, ...(cost.below ? [-cost.below] : [])]
-                              // The rate has no steps under zero.
-                              .filter((tick) => kind === "cost" || tick > 0)
-                              .map((tick) => html`<span style="bottom: ${at(tick)}%">${this.number(tick * step, 0, decimals(step))}</span>`)
-                        : nothing
-                }
+                ${shown.map(({ tick, text }) => html`<span style="bottom: ${at(tick)}%">${text}</span>`)}
             </div>`;
         const dense = columns.length > DENSE_FROM;
         const gap = dense ? 1 : 2;
-        return html`<div class="part chart ${most > 0 ? "lined" : ""}">
+        return html`<div
+            class="part chart ${most > 0 ? "lined" : ""}"
+            style="--scale: ${width(costNumbers)}; --rate-scale: ${width(rateNumbers)}"
+        >
             <div class="plot">
-                ${side(currency, cost.step, "cost")}
+                ${side(currency, costNumbers, "cost")}
                 <div
                     class="bars ${dense ? "dense" : ""}"
                     role="group"
@@ -746,7 +713,8 @@ export class UtilityCostCard extends LitElement {
                     @pointerleave=${() => (this.hovered = undefined)}
                 >
                     ${ticks.map((tick) => html`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
-                    ${columns.map(({ column, bill: columnBill }) => {
+                    ${columns.map(({ column, bill: columnBill }, index) => {
+                        const edge = index === 0 ? "first" : index === columns.length - 1 ? "last" : "";
                         const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
                         const bars = column.future
                             ? nothing
@@ -756,13 +724,15 @@ export class UtilityCostCard extends LitElement {
                         return opens && !column.future
                             ? html`<button
                                   type="button"
-                                  class="column ${column.current ? "current" : ""}"
+                                  class="column ${edge} ${column.current ? "current" : ""}"
                                   aria-label=${label}
                                   @click=${() => this.open(part, column.start)}
                               >
                                   ${bars}
                               </button>`
-                            : html`<div class="column ${column.current ? "current" : ""}" role="img" aria-label=${label}>${bars}</div>`;
+                            : html`<div class="column ${edge} ${column.current ? "current" : ""}" role="img" aria-label=${label}>
+                                  ${bars}
+                              </div>`;
                     })}
                     ${
                         most > 0
@@ -785,7 +755,7 @@ export class UtilityCostCard extends LitElement {
                     }
                     ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered! / columns.length) : nothing}
                 </div>
-                ${most > 0 ? side(this.rateUnit(site), rate.step, "rate") : nothing}
+                ${most > 0 ? side(this.rateUnit(site), rateNumbers, "rate") : nothing}
             </div>
             <div class="axis">
                 ${this.axis(view, part).map(
@@ -1210,6 +1180,7 @@ export class UtilityCostCard extends LitElement {
     public static get styles(): CSSResultGroup {
         return [
             fadeStyles,
+            plotStyles,
             css`
                 ha-card {
                     container-type: inline-size;
@@ -1569,9 +1540,6 @@ export class UtilityCostCard extends LitElement {
                     margin-top: 3px;
                     border-radius: 3px;
                 }
-                .chart {
-                    --scale: 32px;
-                }
                 /* A legend is short, so the bars give way to it first, and it scrolls only when they are at their least. */
                 .held .legend {
                     flex-shrink: 1;
@@ -1597,7 +1565,10 @@ export class UtilityCostCard extends LitElement {
                     display: flex;
                     align-items: flex-end;
                     gap: 2px;
-                    border-bottom: 1px solid var(--divider-color);
+                    box-sizing: border-box;
+                    border: 1px solid var(--plot-border);
+                    border-radius: var(--plot-radius);
+                    background: var(--plot-ground);
                 }
                 .bars.dense {
                     gap: 1px;
@@ -1606,27 +1577,30 @@ export class UtilityCostCard extends LitElement {
                     position: absolute;
                     left: 0;
                     right: 0;
-                    border-top: 1px solid var(--divider-color);
-                    opacity: 0.6;
+                    border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
                 .scale {
                     position: relative;
                     flex: none;
                     width: var(--scale);
+                    font-variant-numeric: tabular-nums;
                     font-size: 10.5px;
                     line-height: 14px;
                     color: var(--secondary-text-color);
                     white-space: nowrap;
                 }
+                .scale.rate {
+                    width: var(--rate-scale);
+                }
                 .scale span {
                     position: absolute;
-                    right: 6px;
+                    left: 0;
                     transform: translateY(50%);
                 }
                 .scale.rate span {
-                    right: auto;
-                    left: 6px;
+                    left: auto;
+                    right: 0;
                 }
                 /* The units are over the bars' ends, in the room above the top line, clear of the steps' numbers. */
                 .scale .unit {
@@ -1651,6 +1625,13 @@ export class UtilityCostCard extends LitElement {
                 .column i {
                     display: block;
                     flex: none;
+                }
+                /* Rounded with the plot's corners, which can't cut them, as its popup reaches over its edge. */
+                .column.first > i:first-child {
+                    border-bottom-left-radius: calc(var(--plot-radius) - 1px);
+                }
+                .column.last > i:first-child {
+                    border-bottom-right-radius: calc(var(--plot-radius) - 1px);
                 }
                 button.column {
                     cursor: pointer;
@@ -1678,7 +1659,6 @@ export class UtilityCostCard extends LitElement {
                 }
                 .grid.zero {
                     border-top-color: var(--secondary-text-color);
-                    opacity: 0.8;
                 }
                 .plot:hover .column:hover {
                     filter: brightness(1.15);
@@ -1767,6 +1747,7 @@ export class UtilityCostCard extends LitElement {
                 .axis {
                     position: relative;
                     margin-left: var(--scale);
+                    font-variant-numeric: tabular-nums;
                     /* The labels sit low in their row, clear of the mark under the part under way. */
                     box-sizing: border-box;
                     height: 18px;
@@ -1782,7 +1763,7 @@ export class UtilityCostCard extends LitElement {
                     white-space: nowrap;
                 }
                 .lined .axis {
-                    margin-right: var(--scale);
+                    margin-right: var(--rate-scale);
                 }
                 .note {
                     height: 16px;

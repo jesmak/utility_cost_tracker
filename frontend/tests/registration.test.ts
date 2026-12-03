@@ -14,6 +14,6 @@ test("a copy of the card loaded earlier stays the card and its editor, and the p
 
     expect(customElements.get("utility-cost-card")).toBe(Earlier);
     expect(customElements.get("utility-cost-card-editor")).toBe(EarlierEditor);
-    expect(registry.customCards).toHaveLength(1);
+    expect(registry.customCards).toEqual([{ type: "utility-cost-card" }, expect.objectContaining({ type: "utility-price-card" })]);
     expect(info).not.toHaveBeenCalled();
 });

@@ -119,3 +119,8 @@ export function weekNumber(start: number, zone: string | undefined): number {
     const first = Date.UTC(thursday.getUTCFullYear(), 0, 1);
     return Math.floor((thursday.getTime() - first) / (7 * 24 * HOUR_MS)) + 1;
 }
+
+/** The hour a zone's clock shows, 0 to 23. */
+export function hourOf(at: number, zone: string | undefined): number {
+    return wall(at, zone).hour;
+}
