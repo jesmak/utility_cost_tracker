@@ -730,7 +730,7 @@ export class UtilityCostCard extends LitElement {
                     @pointermove=${(event: PointerEvent) => this.hover(event, columns.length)}
                     @pointerleave=${() => (this.hovered = undefined)}
                 >
-                    ${ticks.map((tick) => html`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
+                    ${ticks.filter((tick) => at(tick) > 0.01 && at(tick) < 99.99).map((tick) => html`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
                     ${columns.map(({ column, bill: columnBill }, index) => {
                         const edge = index === 0 ? "first" : index === columns.length - 1 ? "last" : "";
                         const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
@@ -1356,6 +1356,13 @@ export class UtilityCostCard extends LitElement {
                 }
                 .earlier button:disabled {
                     opacity: 0.25;
+                }
+                /* A tap would leave it on. */
+                @media (hover: hover) {
+                    .periods button:not(.on):hover,
+                    .earlier button:not(:disabled):hover {
+                        color: var(--primary-text-color);
+                    }
                 }
                 .label {
                     flex: 1;

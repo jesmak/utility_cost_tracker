@@ -47,7 +47,7 @@ export const plotStyles = css`
         --plot-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
         --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
         --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
-        --plot-radius: 4px;
+        --plot-radius: 7px;
     }
     /* Each number is under its line, over the bars. */
     .numbers {

@@ -1930,7 +1930,7 @@ var plotStyles = i`
         --plot-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
         --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
         --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
-        --plot-radius: 4px;
+        --plot-radius: 7px;
     }
     /* Each number is under its line, over the bars. */
     .numbers {
@@ -3139,6 +3139,12 @@ var UtilityPriceCard = class extends i4 {
                     font-weight: 500;
                     background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
                 }
+                /* A tap would leave it on. */
+                @media (hover: hover) {
+                    .toggle button:not(.on):hover {
+                        color: var(--primary-text-color);
+                    }
+                }
                 .toggle button:focus-visible {
                     outline: 2px solid var(--primary-color);
                     outline-offset: -2px;
@@ -3183,7 +3189,7 @@ var UtilityPriceCard = class extends i4 {
                     height: ${TILES_HEIGHT}px;
                     box-sizing: border-box;
                     padding: 5px 8px;
-                    border-radius: 4px;
+                    border-radius: var(--plot-radius);
                     border: 1px solid var(--plot-border);
                     background: var(--plot-ground);
                     display: flex;
@@ -3985,7 +3991,7 @@ var UtilityCostCard = class extends i4 {
                     @pointermove=${(event) => this.hover(event, columns.length)}
                     @pointerleave=${() => this.hovered = void 0}
                 >
-                    ${ticks.map((tick) => b2`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
+                    ${ticks.filter((tick) => at(tick) > 0.01 && at(tick) < 99.99).map((tick) => b2`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
                     ${columns.map(({ column, bill: columnBill }, index) => {
       const edge = index === 0 ? "first" : index === columns.length - 1 ? "last" : "";
       const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
@@ -4506,6 +4512,13 @@ var UtilityCostCard = class extends i4 {
                 }
                 .earlier button:disabled {
                     opacity: 0.25;
+                }
+                /* A tap would leave it on. */
+                @media (hover: hover) {
+                    .periods button:not(.on):hover,
+                    .earlier button:not(:disabled):hover {
+                        color: var(--primary-text-color);
+                    }
                 }
                 .label {
                     flex: 1;

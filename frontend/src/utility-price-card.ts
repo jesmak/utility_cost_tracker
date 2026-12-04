@@ -961,6 +961,12 @@ export class UtilityPriceCard extends LitElement {
                     font-weight: 500;
                     background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
                 }
+                /* A tap would leave it on. */
+                @media (hover: hover) {
+                    .toggle button:not(.on):hover {
+                        color: var(--primary-text-color);
+                    }
+                }
                 .toggle button:focus-visible {
                     outline: 2px solid var(--primary-color);
                     outline-offset: -2px;
@@ -1005,7 +1011,7 @@ export class UtilityPriceCard extends LitElement {
                     height: ${TILES_HEIGHT}px;
                     box-sizing: border-box;
                     padding: 5px 8px;
-                    border-radius: 4px;
+                    border-radius: var(--plot-radius);
                     border: 1px solid var(--plot-border);
                     background: var(--plot-ground);
                     display: flex;
