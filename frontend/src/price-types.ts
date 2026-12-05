@@ -39,6 +39,8 @@ export interface UtilityPriceCardConfig extends LovelaceCardConfig, RowStepConfi
     hours_future?: number;
     /** The most days of the prediction shown, the first day included. All when left out. */
     prediction_days?: number;
+    /** The least the charts' scales reach, in the site's price unit, so that low prices look low. */
+    price_soft_max?: number;
     /** Where the chart above ends when left out, or without it, where the known prices end. */
     prediction_start?: PredictionStart;
     /** Whether a prediction's chart that starts now has the known prices, rather than what was predicted of them. */

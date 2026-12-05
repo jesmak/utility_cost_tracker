@@ -186,6 +186,19 @@ describe("the price card", () => {
         );
     });
 
+    it("keeps low prices low under the soft max, which higher prices go over", async () => {
+        const highest = (card: UtilityPriceCard, chart: string) =>
+            Math.min(...all(card, `${chart} g rect`).map((rect) => Number(rect.getAttribute("y"))));
+        const flat = () => rows(() => 1);
+        const plain = { show_match: false, show_price_legend: false };
+        // A total of 6 fills its own scale, and a fifth of one that reaches 30.
+        expect(highest(await show(plain, flat), ".known")).toBeCloseTo(0);
+        const soft = await show({ ...plain, price_soft_max: 30 }, flat);
+        expect(highest(soft, ".known")).toBeCloseTo(80);
+        expect(highest(soft, ".ahead")).toBeCloseTo(80);
+        expect(highest(await show({ ...plain, price_soft_max: 3 }, flat), ".known")).toBeCloseTo(0);
+    });
+
     it("has a popup of the bar pointed at, with how the prediction differed", async () => {
         const card = await show();
         const plot = card.renderRoot.querySelector<HTMLElement>(".known .plot")!;
@@ -409,6 +422,7 @@ describe("the price card", () => {
             { color_by: "mood" },
             { scope: "x" },
             { prediction_days: 0 },
+            { price_soft_max: 0 },
             { prediction_start: "noon" },
             { thresholds: 5 },
         ]) {

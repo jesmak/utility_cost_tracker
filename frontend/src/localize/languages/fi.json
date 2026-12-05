@@ -21,6 +21,7 @@
         "no_prices": "Kohteen hintoja ei ole juuri nyt tiedossa",
         "invalid_scope": "Virheellinen scope. Sen on oltava all tai changing.",
         "invalid_prediction_days": "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
+        "invalid_price_soft_max": "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
         "invalid_prediction_start": "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end."
     },
     "periods": {
@@ -153,6 +154,8 @@
         "grey_others_helper": "Vain osa, jota rajat koskevat, saa rajan värin. Kokonaishinnalla se on muuttuva hinta.",
         "prediction_days": "Ennustetta enintään (päivää)",
         "prediction_days_helper": "Tyhjänä näytetään koko ennuste",
+        "price_soft_max": "Hinnan asteikko vähintään",
+        "price_soft_max_helper": "Pitää halvat hinnat matalina kaavioissa. Kalliimmat hinnat kasvattavat asteikkoa.",
         "prediction_start": "Ennusteen alku",
         "prediction_start_known_end": "Tiedossa olevien hintojen lopusta",
         "prediction_start_now": "Nykyhetkestä",

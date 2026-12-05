@@ -1261,6 +1261,7 @@ var en_default = {
     no_prices: "The site has no known prices right now",
     invalid_scope: "Invalid scope. It must be all or changing.",
     invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number.",
+    invalid_price_soft_max: "Invalid price_soft_max. It must be a positive number.",
     invalid_prediction_start: "Invalid prediction_start. It must be known_end, now or chart_end."
   },
   periods: {
@@ -1393,6 +1394,8 @@ var en_default = {
     grey_others_helper: "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
     prediction_days: "Days of prediction at most",
     prediction_days_helper: "Leave it empty to show the whole prediction",
+    price_soft_max: "Price scale at least",
+    price_soft_max_helper: "Keeps low prices low in the charts. Higher prices grow the scale.",
     prediction_start: "Prediction starts",
     prediction_start_known_end: "From the end of known prices",
     prediction_start_now: "From the current time",
@@ -1426,6 +1429,7 @@ var fi_default = {
     no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
     invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
     invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
+    invalid_price_soft_max: "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
     invalid_prediction_start: "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end."
   },
   periods: {
@@ -1558,6 +1562,8 @@ var fi_default = {
     grey_others_helper: "Vain osa, jota rajat koskevat, saa rajan v\xE4rin. Kokonaishinnalla se on muuttuva hinta.",
     prediction_days: "Ennustetta enint\xE4\xE4n (p\xE4iv\xE4\xE4)",
     prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste",
+    price_soft_max: "Hinnan asteikko v\xE4hint\xE4\xE4n",
+    price_soft_max_helper: "Pit\xE4\xE4 halvat hinnat matalina kaavioissa. Kalliimmat hinnat kasvattavat asteikkoa.",
     prediction_start: "Ennusteen alku",
     prediction_start_known_end: "Tiedossa olevien hintojen lopusta",
     prediction_start_now: "Nykyhetkest\xE4",
@@ -2123,6 +2129,12 @@ function schema2(site, config, text) {
       ...predictionStart(config) === "now" ? [{ name: "show_known_prices", selector: { boolean: {} } }] : [],
       { name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }
     ] : [],
+    ...charts ? [
+      {
+        name: "price_soft_max",
+        selector: { number: { min: 0, step: "any", mode: "box", unit_of_measurement: site?.price_unit } }
+      }
+    ] : [],
     {
       name: "color_by",
       selector: {
@@ -2250,6 +2262,9 @@ var UtilityPriceCardEditor = class extends i4 {
     }
     if (!(Number(config.prediction_days) > 0)) {
       delete config.prediction_days;
+    }
+    if (!(Number(config.price_soft_max) > 0)) {
+      delete config.price_soft_max;
     }
     const colors = Object.entries(config.colors ?? {}).filter(([, color]) => color && color !== "default");
     if (colors.length) {
@@ -2477,6 +2492,9 @@ var UtilityPriceCard = class extends i4 {
     if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
       throw fail("invalid_prediction_days");
     }
+    if (config.price_soft_max != null && !(Number.isFinite(config.price_soft_max) && config.price_soft_max > 0)) {
+      throw fail("invalid_price_soft_max");
+    }
     if (config.prediction_start != null && !PREDICTION_STARTS.includes(config.prediction_start)) {
       throw fail("invalid_prediction_start");
     }
@@ -2678,7 +2696,7 @@ var UtilityPriceCard = class extends i4 {
   scale(prices, slots, predictions, legend) {
     const high = (slot) => Math.max(slot.total, this.stack(prices, slot).up);
     const low = (slot) => Math.min(slot.total, -this.stack(prices, slot).down);
-    const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
+    const top = Math.max(this.config.price_soft_max ?? 0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
     const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
     const step2 = niceUp((top + bottom) / 3);
     const clear = legend ? (top + bottom) / (1 - Math.min(this.headroom, LEGEND_SHARE)) - bottom : 0;

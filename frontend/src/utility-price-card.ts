@@ -128,6 +128,9 @@ export class UtilityPriceCard extends LitElement {
         if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
             throw fail("invalid_prediction_days");
         }
+        if (config.price_soft_max != null && !(Number.isFinite(config.price_soft_max) && config.price_soft_max > 0)) {
+            throw fail("invalid_price_soft_max");
+        }
         if (config.prediction_start != null && !PREDICTION_STARTS.includes(config.prediction_start)) {
             throw fail("invalid_prediction_start");
         }
@@ -385,7 +388,8 @@ export class UtilityPriceCard extends LitElement {
     private scale(prices: Prices, slots: Slot[], predictions: Prediction[], legend: boolean) {
         const high = (slot: Slot) => Math.max(slot.total, this.stack(prices, slot).up);
         const low = (slot: Slot) => Math.min(slot.total, -this.stack(prices, slot).down);
-        const top = Math.max(0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
+        // The soft max keeps low prices low on the scale. A price over it raises the scale as usual.
+        const top = Math.max(this.config!.price_soft_max ?? 0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
         const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
         // The scale ends under zero where the prices do, as a whole step for a dip would take its room from the rest.
         const step = niceUp((top + bottom) / 3);

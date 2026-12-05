@@ -21,6 +21,7 @@
         "no_prices": "The site has no known prices right now",
         "invalid_scope": "Invalid scope. It must be all or changing.",
         "invalid_prediction_days": "Invalid prediction_days. It must be a positive whole number.",
+        "invalid_price_soft_max": "Invalid price_soft_max. It must be a positive number.",
         "invalid_prediction_start": "Invalid prediction_start. It must be known_end, now or chart_end."
     },
     "periods": {
@@ -153,6 +154,8 @@
         "grey_others_helper": "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
         "prediction_days": "Days of prediction at most",
         "prediction_days_helper": "Leave it empty to show the whole prediction",
+        "price_soft_max": "Price scale at least",
+        "price_soft_max_helper": "Keeps low prices low in the charts. Higher prices grow the scale.",
         "prediction_start": "Prediction starts",
         "prediction_start_known_end": "From the end of known prices",
         "prediction_start_now": "From the current time",

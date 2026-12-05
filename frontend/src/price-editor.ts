@@ -85,6 +85,14 @@ function schema(site: Site | undefined, config: UtilityPriceCardConfig, text: (k
                   { name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } },
               ]
             : []),
+        ...(charts
+            ? [
+                  {
+                      name: "price_soft_max",
+                      selector: { number: { min: 0, step: "any", mode: "box", unit_of_measurement: site?.price_unit } },
+                  },
+              ]
+            : []),
         {
             name: "color_by",
             selector: {
@@ -234,6 +242,9 @@ export class UtilityPriceCardEditor extends LitElement {
         }
         if (!(Number(config.prediction_days) > 0)) {
             delete config.prediction_days;
+        }
+        if (!(Number(config.price_soft_max) > 0)) {
+            delete config.price_soft_max;
         }
         // An element left at the theme's colour is left out, and so is the whole option without any picked.
         const colors = Object.entries(config.colors ?? {}).filter(([, color]) => color && color !== "default");
