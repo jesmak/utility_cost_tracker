@@ -129,15 +129,15 @@ def _sensor_items(ledger: Ledger) -> list[Item]:
 
 def known_prices(ledger: Ledger, spot: Mapping[str, list[Slot]], scale: float, zone: tzinfo | None) -> list[PricedSlot]:
     """Every slot of the first sensor-priced item's forecast, priced (scale 100 for hundredths). A site with no
-    sensor-priced item has none, as its prices change only with its time windows."""
+    sensor-priced item has none, as it has no slots to price."""
     items = _sensor_items(ledger)
     if not items or any(not spot.get(item.price_entity or "") for item in items):
         return []
 
     def entered(item: Item, moment: datetime) -> float | None:
         if item.kind != KIND_SENSOR:
-            return item.entered_price(None)
-        return item.entered_price(_price_at(spot[item.price_entity or ""], moment))
+            return item.entered_price(None, moment)
+        return item.entered_price(_price_at(spot[item.price_entity or ""], moment), moment)
 
     return _priced(ledger, spot[items[0].price_entity or ""], entered, scale, zone)
 
@@ -153,7 +153,7 @@ def predicted_prices(
 
     def entered(item: Item, moment: datetime) -> float | None:
         if item.kind != KIND_SENSOR:
-            return item.entered_price(None)
+            return item.entered_price(None, moment)
         predicted = _price_at(predictions.get(item.prediction_entity or "", []), moment)
         if predicted is None:
             return None
@@ -182,7 +182,7 @@ def item_prices(
         result[item.item_id] = priced = []
         for slot in slots:
             start = slot.start.astimezone(zone)
-            entered = item.entered_price(slot.price) if site.applies(item, start) else 0.0
+            entered = item.entered_price(slot.price, start) if site.applies(item, start) else 0.0
             amount = site.before_tax(item, entered or 0.0) * site.consumption_factor(item)
             priced.append((Slot(start, slot.end.astimezone(zone), amount), amount * site.tax_rate(item)))
     return result

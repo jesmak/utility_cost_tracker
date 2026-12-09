@@ -109,6 +109,10 @@ fees always in the currency.
 | Price prediction sensor | sensor           | A sensor that lists predicted prices further ahead than the known ones, in one of the shapes of [the price forecast](#the-price-forecast). For the [price card](#utility-price-card). |          |
 | Amount                  | fixed fee        | The fee per period, in the currency. A negative amount is a credit.                                                                                                                   | 0        |
 | Charged every           | fixed fee        | Day, month or year.                                                                                                                                                                   | month    |
+| New price per unit      | constant         | A price entered ahead of time, such as next year's transfer price. Given together with its date.                                                                                      |          |
+| New price from          | constant         | The day the new price takes over. See [price changes](#price-changes).                                                                                                                |          |
+| New amount              | fixed fee        | An amount entered ahead of time, such as next year's basic fee. Given together with its date.                                                                                         |          |
+| New amount from         | fixed fee        | The day the new amount takes over. See [price changes](#price-changes).                                                                                                               |          |
 | Taxed                   | all              | The element's tax rate is added to the item.                                                                                                                                          | on       |
 | Price includes tax      | all              | The price is typed with tax, the way a contract or bill shows it. Only for a taxed item.                                                                                              | off      |
 | When it applies         | constant, sensor | Always, at set times, or at other times, whenever none of the element's items at set times applies.                                                                                   | always   |
@@ -176,6 +180,17 @@ cost or income, has an attribute `negative_value` with the same amount negative,
 round without a template. The site's Total and Tax subtract the income and its
 tax. An income element's price now is what it pays per unit of the meter its items read, even a separate one, and is
 left out of the site's Price now, which stays what the site's own meter costs.
+
+### Price changes
+
+A constant price or a fixed fee can be given a new price and the day it starts, ahead of time, so a change on
+1 January needs nobody at the keyboard at midnight. A price per unit changes at the start of that day in Home
+Assistant's time zone, in what is counted and in the current price sensors, and on a site with a sensor-priced item
+also in the price forecast. A fixed fee takes the new amount from the first period that starts on that day or later, so
+a monthly fee whose new amount starts on the 15th is charged at it from the next month on.
+
+Once the day has passed, editing the item shows the new price as its price and leaves the new price's fields empty for
+the next change. Until then the item keeps both as they were entered.
 
 ### How consumption is priced
 

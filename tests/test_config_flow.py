@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+import voluptuous as vol
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -224,6 +227,46 @@ async def test_reconfiguring_a_window_shows_it_and_leaving_it_drops_it(hass: Hom
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert "window" not in entry.subentries["day"].data
+
+
+async def test_a_new_price_needs_its_date_and_a_date_its_price(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    fields = {
+        "name": "Grid transfer",
+        "element": "transfer",
+        "price": 2.0,
+        "taxed": True,
+        "includes_tax": False,
+        "timing": "always",
+        "factor": 1,
+    }
+    result = await start_item(hass, entry, "constant")
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {**fields, "new_price": 3.0})
+    assert result["errors"] == {"price_from": "dated_incomplete"}
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {**fields, "price_from": "2027-01-01"})
+    assert result["errors"] == {"new_price": "dated_incomplete"}
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {**fields, "new_price": 0, "price_from": "2027-01-01"})
+    await hass.async_block_till_done()
+    assert created(entry, "Grid transfer")["new_price"] == 0
+    assert created(entry, "Grid transfer")["price_from"] == "2027-01-01"
+
+
+@pytest.mark.parametrize(
+    ("price_from", "shown"),
+    [("2027-01-01", (12, None, None)), ("2027-01-02", (12, None, None)), ("2027-01-03", (10, 12, "2027-01-03"))],
+)
+async def test_a_new_price_whose_day_has_come_is_shown_as_the_price(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory, price_from: str, shown: tuple
+) -> None:
+    freezer.move_to("2027-01-02 12:00:00+02:00")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_subentry(
+        entry, entry.subentries["basic"], data={**entry.subentries["basic"].data, "new_price": 12, "price_from": price_from}
+    )
+    result = await entry.start_subentry_reconfigure_flow(hass, "basic")
+    defaults = {str(key): key.default() for key in result["data_schema"].schema if isinstance(key, vol.Required)}
+    suggested = {str(key): (key.description or {}).get("suggested_value") for key in result["data_schema"].schema}
+    assert (defaults["price"], suggested["new_price"], suggested["price_from"]) == shown
 
 
 async def test_hundredths_need_a_symbol(hass: HomeAssistant) -> None:

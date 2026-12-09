@@ -115,6 +115,8 @@
             "name": "Name",
             "element": "Cost element",
             "price": "Price per unit",
+            "new_price": "New price per unit",
+            "price_from": "New price from",
             "taxed": "Taxed",
             "includes_tax": "Price includes tax",
             "timing": "When it applies",
@@ -122,6 +124,7 @@
             "factor": "Conversion factor"
           },
           "data_description": {
+            "price_from": "The new price takes over at the start of this day. Fill in both to enter a price change ahead of time, or leave both empty.",
             "taxed": "The cost element's tax rate is added to this.",
             "includes_tax": "Turn this on if you're typing the price with tax, the way your contract or bill shows it.",
             "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do, such as night transfer next to a day price.",
@@ -163,12 +166,15 @@
             "name": "Name",
             "element": "Cost element",
             "price": "Amount",
+            "new_price": "New amount",
+            "price_from": "New amount from",
             "fee_period": "Charged every",
             "taxed": "Taxed",
             "includes_tax": "Amount includes tax"
           },
           "data_description": {
             "price": "In your currency, also when prices are typed in hundredths. Use a negative amount for a credit.",
+            "price_from": "The first period that starts on this day or later is charged the new amount. Fill in both to enter a change ahead of time, or leave both empty.",
             "taxed": "The cost element's tax rate is added to this.",
             "includes_tax": "Turn this on if you're typing the amount with tax, the way your contract or bill shows it."
           }
@@ -207,6 +213,8 @@
             "name": "Name",
             "element": "Cost element",
             "price": "Price",
+            "new_price": "New price",
+            "price_from": "New price from",
             "price_entity": "Price sensor",
             "multiplier": "Multiplier",
             "addend": "Addition",
@@ -219,6 +227,7 @@
             "factor": "Conversion factor"
           },
           "data_description": {
+            "price_from": "The new price takes over at the start of this day, or for a fixed fee, from the first period that starts on it or later. Fill in both or leave both empty.",
             "includes_tax": "Turn this on if you're typing the price with tax, the way your contract or bill shows it.",
             "prediction_entity": "A sensor that lists predicted prices further ahead than the known ones.",
             "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do.",
@@ -227,7 +236,8 @@
         }
       },
       "error": {
-        "includes_untaxed": "A price can only include tax if it's taxed."
+        "includes_untaxed": "A price can only include tax if it's taxed.",
+        "dated_incomplete": "Fill in both the new price and its date, or leave both empty."
       },
       "abort": {
         "no_elements": "Add a cost element first. Every item belongs to one.",

@@ -115,6 +115,8 @@
             "name": "Nimi",
             "element": "Kululaji",
             "price": "Yksikköhinta",
+            "new_price": "Uusi yksikköhinta",
+            "price_from": "Uusi hinta alkaen",
             "taxed": "Verollinen",
             "includes_tax": "Hinta sisältää veron",
             "timing": "Milloin voimassa",
@@ -122,6 +124,7 @@
             "factor": "Muuntokerroin"
           },
           "data_description": {
+            "price_from": "Uusi hinta tulee voimaan tämän päivän alusta. Täytä molemmat, kun tiedät hinnanmuutoksen etukäteen, tai jätä molemmat tyhjiksi.",
             "taxed": "Kululajin vero lisätään tähän kuluun.",
             "includes_tax": "Valitse tämä, jos kirjoitat hinnan verollisena, niin kuin se lukee sopimuksessa tai laskussa.",
             "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole. Esimerkiksi yösiirto päiväsiirron rinnalla.",
@@ -163,12 +166,15 @@
             "name": "Nimi",
             "element": "Kululaji",
             "price": "Summa",
+            "new_price": "Uusi summa",
+            "price_from": "Uusi summa alkaen",
             "fee_period": "Veloitusjakso",
             "taxed": "Verollinen",
             "includes_tax": "Summa sisältää veron"
           },
           "data_description": {
             "price": "Valuuttana, vaikka hinnat kirjoitettaisiin sadasosina. Hyvitys merkitään negatiivisena.",
+            "price_from": "Uusi summa veloitetaan ensimmäisestä jaksosta, joka alkaa tänä päivänä tai myöhemmin. Täytä molemmat, kun tiedät muutoksen etukäteen, tai jätä molemmat tyhjiksi.",
             "taxed": "Kululajin vero lisätään tähän kuluun.",
             "includes_tax": "Valitse tämä, jos kirjoitat summan verollisena, niin kuin se lukee sopimuksessa tai laskussa."
           }
@@ -207,6 +213,8 @@
             "name": "Nimi",
             "element": "Kululaji",
             "price": "Hinta",
+            "new_price": "Uusi hinta",
+            "price_from": "Uusi hinta alkaen",
             "price_entity": "Hinta-anturi",
             "multiplier": "Kerroin",
             "addend": "Lisäys",
@@ -219,6 +227,7 @@
             "factor": "Muuntokerroin"
           },
           "data_description": {
+            "price_from": "Uusi hinta tulee voimaan tämän päivän alusta, kiinteä maksu ensimmäisestä jaksosta, joka alkaa tänä päivänä tai myöhemmin. Täytä molemmat tai jätä molemmat tyhjiksi.",
             "includes_tax": "Valitse tämä, jos kirjoitat hinnan verollisena, niin kuin se lukee sopimuksessa tai laskussa.",
             "prediction_entity": "Anturi, jossa on ennustettuja hintoja tiedossa olevia pidemmälle.",
             "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole.",
@@ -227,7 +236,8 @@
         }
       },
       "error": {
-        "includes_untaxed": "Hinta voi sisältää veron vain, jos kulu on verollinen."
+        "includes_untaxed": "Hinta voi sisältää veron vain, jos kulu on verollinen.",
+        "dated_incomplete": "Täytä sekä uusi hinta että sen päivä, tai jätä molemmat tyhjiksi."
       },
       "abort": {
         "no_elements": "Lisää ensin kululaji. Jokainen kulu kuuluu johonkin kululajiin.",

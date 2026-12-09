@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 PERIODS = ("hour", "day", "week", "month", "year")
@@ -95,11 +95,20 @@ class Item:
     consumption_entity: str | None = None
     factor: float = 1.0
     fee_period: str = "month"
+    # A constant price or a fee entered ahead of time, in force from the start of its local day on.
+    new_price: float | None = None
+    price_from: date | None = None
 
-    def entered_price(self, sensor_price: float | None) -> float | None:
-        """The price per unit or the fee as entered, or None when a sensor's price isn't known."""
+    def entered_price(self, sensor_price: float | None, moment: datetime) -> float | None:
+        """The price per unit or the fee as entered, in force at the moment, or None when a sensor's price isn't known."""
         if self.kind == KIND_SENSOR:
             return None if sensor_price is None else sensor_price * self.multiplier + self.addend
+        return self.price_at(moment)
+
+    def price_at(self, moment: datetime) -> float:
+        """A constant price or a fee as entered, in force at the moment."""
+        if self.new_price is not None and self.price_from is not None and moment.date() >= self.price_from:
+            return self.new_price
         return self.price
 
 
@@ -226,12 +235,16 @@ class Ledger:
         for item in self.site.items:
             if item.kind != KIND_FIXED_FEE:
                 continue
-            due = period_start(item.fee_period, moment).isoformat()
+            start = period_start(item.fee_period, moment)
+            due = start.isoformat()
             if self.charged.get(item.item_id) == due:
                 continue
             self.charged[item.item_id] = due
             self._add(
-                item, self.site.before_tax(item, item.price), [period for period in self.site.periods if covers(period, item.fee_period)]
+                item,
+                # Priced at its period's start, not now, as the first roll of a period may come late.
+                self.site.before_tax(item, item.price_at(start)),
+                [period for period in self.site.periods if covers(period, item.fee_period)],
             )
             changed = True
         return changed
@@ -256,14 +269,14 @@ class Ledger:
         for item in self.site.items:
             if item.kind not in UNIT_KINDS or self.site.source_of(item) != source or not self.site.applies(item, moment):
                 continue
-            price = self.price_of(item, sensor_prices)
+            price = self.price_of(item, sensor_prices, moment)
             if price is None:
                 continue
             self._add(item, delta * self.site.consumption_factor(item) * self.site.before_tax(item, price), self.site.periods)
             changed = True
         return changed
 
-    def price_of(self, item: Item, sensor_prices: Callable[[Item], float | None]) -> float | None:
+    def price_of(self, item: Item, sensor_prices: Callable[[Item], float | None], moment: datetime) -> float | None:
         """An item's price as entered, falling back to a sensor's last known price while the sensor has none."""
         sensor_price = None
         if item.kind == KIND_SENSOR:
@@ -272,7 +285,7 @@ class Ledger:
                 sensor_price = self.prices.get(item.item_id)
             else:
                 self.prices[item.item_id] = sensor_price
-        return item.entered_price(sensor_price)
+        return item.entered_price(sensor_price, moment)
 
     def totals(self, period: str) -> Totals:
         amounts = self.amounts.get(period, {})
@@ -298,7 +311,7 @@ class Ledger:
 
     def current_prices(self, moment: datetime, sensor_prices: Callable[[Item], float | None]) -> dict[str, float | None]:
         """The price per unit now, with tax, per element and as "total", in the currency."""
-        return self.prices_at(moment, lambda item: self.price_of(item, sensor_prices))
+        return self.prices_at(moment, lambda item: self.price_of(item, sensor_prices, moment))
 
     def prices_at(self, moment: datetime, entered: Callable[[Item], float | None]) -> dict[str, float | None]:
         """The price per unit at a moment, with tax, per element and as "total", from each item's price as entered.

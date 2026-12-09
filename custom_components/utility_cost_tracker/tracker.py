@@ -30,12 +30,14 @@ from .const import (
     CONF_KIND,
     CONF_MONTHS,
     CONF_MULTIPLIER,
+    CONF_NEW_PRICE,
     CONF_PERIODS,
     CONF_PREDICTION_ENTITY,
     CONF_PREDICTION_INCLUDES_TAX,
     CONF_PREDICTION_MULTIPLIER,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
+    CONF_PRICE_FROM,
     CONF_PRICE_UNIT,
     CONF_START,
     CONF_TAX,
@@ -118,6 +120,8 @@ def site_of(entry: ConfigEntry) -> Site:
             consumption_entity=subentry.data.get(CONF_CONSUMPTION_ENTITY) or None,
             factor=float(subentry.data.get(CONF_FACTOR, 1)),
             fee_period=subentry.data.get(CONF_FEE_PERIOD, "month"),
+            new_price=float(new_price) if (new_price := subentry.data.get(CONF_NEW_PRICE)) is not None else None,
+            price_from=date.fromisoformat(price_from) if (price_from := subentry.data.get(CONF_PRICE_FROM)) else None,
         )
         for subentry in entry.subentries.values()
         # An item whose element was removed is left out, and its totals so far are dropped at the next save.

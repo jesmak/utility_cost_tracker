@@ -17,6 +17,7 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    DateSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -29,6 +30,7 @@ from homeassistant.helpers.selector import (
     TimeSelector,
 )
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ADDEND,
@@ -43,12 +45,14 @@ from .const import (
     CONF_KIND,
     CONF_MONTHS,
     CONF_MULTIPLIER,
+    CONF_NEW_PRICE,
     CONF_PERIODS,
     CONF_PREDICTION_ENTITY,
     CONF_PREDICTION_INCLUDES_TAX,
     CONF_PREDICTION_MULTIPLIER,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
+    CONF_PRICE_FROM,
     CONF_PRICE_UNIT,
     CONF_START,
     CONF_TAX,
@@ -206,7 +210,13 @@ class ItemSubentryFlow(ConfigSubentryFlow):
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
-        return await self._kind_step("reconfigure", subentry.data[CONF_KIND], user_input, {CONF_NAME: subentry.title, **subentry.data})
+        defaults = {CONF_NAME: subentry.title, **subentry.data}
+        # A new price whose day has come is shown as the price, leaving its fields free for the next change.
+        price_from = defaults.get(CONF_PRICE_FROM)
+        if price_from and price_from <= dt_util.now().date().isoformat():
+            defaults[CONF_PRICE] = defaults.pop(CONF_NEW_PRICE)
+            del defaults[CONF_PRICE_FROM]
+        return await self._kind_step("reconfigure", subentry.data[CONF_KIND], user_input, defaults)
 
     async def async_step_prediction(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         if user_input is not None:
@@ -255,6 +265,8 @@ class ItemSubentryFlow(ConfigSubentryFlow):
         if user_input is not None:
             if user_input.get(CONF_INCLUDES_TAX) and not user_input.get(CONF_TAXED):
                 errors[CONF_INCLUDES_TAX] = "includes_untaxed"
+            elif (user_input.get(CONF_NEW_PRICE) is None) != (not user_input.get(CONF_PRICE_FROM)):
+                errors[CONF_NEW_PRICE if user_input.get(CONF_NEW_PRICE) is None else CONF_PRICE_FROM] = "dated_incomplete"
             else:
                 values = dict(user_input)
                 self._name = values.pop(CONF_NAME)
@@ -292,6 +304,9 @@ class ItemSubentryFlow(ConfigSubentryFlow):
             fields[vol.Required(CONF_ADDEND, default=defaults.get(CONF_ADDEND, 0))] = DECIMAL
         else:
             fields[vol.Required(CONF_PRICE, default=defaults.get(CONF_PRICE, 0))] = DECIMAL
+            # Suggested values rather than defaults, so the fields can be emptied.
+            fields[vol.Optional(CONF_NEW_PRICE, description={"suggested_value": defaults.get(CONF_NEW_PRICE)})] = DECIMAL
+            fields[vol.Optional(CONF_PRICE_FROM, description={"suggested_value": defaults.get(CONF_PRICE_FROM)})] = DateSelector()
         if kind == KIND_FIXED_FEE:
             fields[vol.Required(CONF_FEE_PERIOD, default=defaults.get(CONF_FEE_PERIOD, "month"))] = choice(FEE_PERIODS, "fee_period")
         fields[vol.Required(CONF_TAXED, default=defaults.get(CONF_TAXED, True))] = BooleanSelector()

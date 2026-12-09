@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -204,6 +204,41 @@ def test_fixed_fees_go_in_whole_at_the_start_of_their_period_and_only_into_perio
     ledger.roll(at(2026, 12, 1, 0))
     assert ledger.totals("month").items == {"basic": 10.0, "standing": 0.5}
     assert ledger.totals("year").items == {"basic": 20.0, "standing": 1.5}
+
+
+def test_a_new_unit_price_takes_over_at_local_midnight_on_its_date() -> None:
+    transfer = Item("transfer", "transfer", KIND_CONSTANT, price=2.0, new_price=3.0, price_from=date(2027, 1, 1))
+    ledger = Ledger(site(transfer, scale=0.01))
+    readings(ledger, (at(2026, 12, 31, 23, 50), 1000.0), (at(2026, 12, 31, 23, 59), 1001.0), (at(2027, 1, 1, 0, 0, 30), 1002.0))
+    assert ledger.totals("year").items == pytest.approx({"transfer": 0.03})
+    assert ledger.sums == pytest.approx({"transfer": 0.05})
+    assert ledger.current_prices(at(2026, 12, 31, 23, 59), no_sensor)["transfer"] == pytest.approx(0.02 * 1.255)
+    # 22:00 UTC is already the new year in Helsinki.
+    assert ledger.current_prices(datetime(2026, 12, 31, 22, 0, tzinfo=UTC).astimezone(TZ), no_sensor)["transfer"] == pytest.approx(
+        0.03 * 1.255
+    )
+
+
+def test_a_new_fee_is_charged_from_the_first_period_that_starts_on_its_date_or_later() -> None:
+    on_new_year = Item("basic", "transfer", KIND_FIXED_FEE, price=10.0, new_price=12.0, price_from=date(2027, 1, 1))
+    mid_month = Item("meter", "transfer", KIND_FIXED_FEE, price=1.0, new_price=2.0, price_from=date(2027, 1, 15))
+    ledger = Ledger(site(on_new_year, mid_month))
+    ledger.roll(at(2026, 12, 31, 12))
+    ledger.roll(at(2027, 1, 1, 0))
+    assert ledger.totals("month").items == {"basic": 12.0, "meter": 1.0}
+    ledger.roll(at(2027, 1, 15, 0))
+    assert ledger.totals("month").items == {"basic": 12.0, "meter": 1.0}
+    ledger.roll(at(2027, 2, 1, 0))
+    assert ledger.totals("month").items == {"basic": 12.0, "meter": 2.0}
+
+
+def test_a_fee_whose_period_is_first_rolled_late_is_priced_at_the_period_s_start() -> None:
+    mid_month = Item("meter", "transfer", KIND_FIXED_FEE, price=1.0, new_price=2.0, price_from=date(2027, 1, 15))
+    ledger = Ledger(site(mid_month))
+    ledger.roll(at(2026, 12, 31, 12))
+    # Home Assistant was down from New Year's Eve until after the new price's day.
+    ledger.roll(at(2027, 1, 20, 9))
+    assert ledger.totals("month").items == {"meter": 1.0}
 
 
 def test_totals_and_taxes_per_element() -> None:
