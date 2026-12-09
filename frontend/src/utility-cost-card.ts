@@ -22,7 +22,7 @@ import { gridMinRows, heightCardSize, heightMode, heightStyle, validHeight } fro
 import type { HeightConfig } from "./height";
 import { browserLanguage, translate } from "./localize/localize";
 import { LEGEND_SHARE, NUMBER_GAP, NUMBER_HEIGHT, fitLegend, numbersRoom, plotStyles } from "./plot";
-import { PARTS, PERIODS, clock, periodStart, weekNumber } from "./periods";
+import { PARTS, PERIODS, clock, periodStart, shift, weekNumber } from "./periods";
 import type { Period } from "./periods";
 import { ROW_PX, drawnScale, fillLimit, filledHeight, filledStyle, spareRoom, validRowStep } from "./rows";
 import { decimals, niceUp, twoSided } from "./scale";
@@ -481,20 +481,12 @@ export class UtilityCostCard extends LitElement {
         }
         const format = (at: number, options: Intl.DateTimeFormatOptions) =>
             new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
-        const at = view.estimateFrom;
-        // A week's and a month's come at midnight and are told by the date, a day's and a year's at the hour the history began.
-        const clock = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: this.zone() });
-        const midnight = clock
-            .formatToParts(at)
-            .filter((part) => part.type === "hour" || part.type === "minute")
-            .every((part) => Number(part.value) === 0);
+        // Told by the date alone. A day's and a year's come at the hour the history began, so they are told by the next
+        // day, which is never too early.
+        const day = periodStart("day", view.estimateFrom, this.zone());
+        const at = day < view.estimateFrom ? shift("day", day, 1, this.zone()) : day;
         const thisYear = format(at, { year: "numeric" }) === format(Date.now(), { year: "numeric" });
-        const options: Intl.DateTimeFormatOptions = {
-            day: "numeric",
-            month: "numeric",
-            ...(thisYear ? {} : { year: "numeric" }),
-            ...(midnight ? {} : { hour: "numeric", minute: "2-digit" }),
-        };
+        const options: Intl.DateTimeFormatOptions = { day: "numeric", month: "numeric", ...(thisYear ? {} : { year: "numeric" }) };
         return this.text("card.estimate_from").replace("{date}", format(at, options));
     }
 

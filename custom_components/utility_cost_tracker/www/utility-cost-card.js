@@ -3832,16 +3832,10 @@ var UtilityCostCard = class extends i4 {
       return void 0;
     }
     const format = (at2, options2) => new Intl.DateTimeFormat(this.language(), { ...options2, timeZone: this.zone() }).format(at2);
-    const at = view.estimateFrom;
-    const clock2 = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: this.zone() });
-    const midnight = clock2.formatToParts(at).filter((part) => part.type === "hour" || part.type === "minute").every((part) => Number(part.value) === 0);
+    const day = periodStart("day", view.estimateFrom, this.zone());
+    const at = day < view.estimateFrom ? shift("day", day, 1, this.zone()) : day;
     const thisYear = format(at, { year: "numeric" }) === format(Date.now(), { year: "numeric" });
-    const options = {
-      day: "numeric",
-      month: "numeric",
-      ...thisYear ? {} : { year: "numeric" },
-      ...midnight ? {} : { hour: "numeric", minute: "2-digit" }
-    };
+    const options = { day: "numeric", month: "numeric", ...thisYear ? {} : { year: "numeric" } };
     return this.text("card.estimate_from").replace("{date}", format(at, options));
   }
   /**

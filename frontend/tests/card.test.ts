@@ -298,9 +298,16 @@ describe("the card", () => {
                 (message.type === "utility_cost_tracker/site" ? recent : await answers.callWS!(message)) as T,
         };
         expect(text(await card({ show_bill: false }, young), ".estimate")).toBe("The estimate shows from 12/5");
-        // Finnish writes the time with a full stop, and midnight still goes without it.
         const finnish = { ...young, locale: { language: "fi" } };
         expect(text(await card({ show_bill: false }, finnish), ".estimate")).toBe("Arvio näkyy 5.12. alkaen");
+        // A history from 10:00 today gives the day's at 10:00 tomorrow, which is told by the day after.
+        const today = { ...recent, since: "2026-11-25T08:00:00Z" };
+        const fresh: HomeAssistant = {
+            ...finnish,
+            callWS: async <T>(message: Record<string, unknown>) =>
+                (message.type === "utility_cost_tracker/site" ? today : await answers.callWS!(message)) as T,
+        };
+        expect(text(await card({ show_bill: false, period: "day" }, fresh), ".estimate")).toBe("Arvio näkyy 27.11. alkaen");
         const element = document.createElement("utility-cost-card") as UtilityCostCard;
         element.setConfig({ type: "custom:utility-cost-card", site: "home", show_bill: false, grid_options: { rows: 6 } } as never);
         element.layout = "grid";
