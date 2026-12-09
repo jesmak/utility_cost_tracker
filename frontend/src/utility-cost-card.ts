@@ -474,6 +474,30 @@ export class UtilityCostCard extends LitElement {
         </div>`;
     }
 
+    /** When the period under way gets its estimate, as the card says it, while the site's history is too short for one. */
+    private estimateFrom(view: View): string | undefined {
+        if (view.estimateFrom === undefined) {
+            return undefined;
+        }
+        const format = (at: number, options: Intl.DateTimeFormatOptions) =>
+            new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+        const at = view.estimateFrom;
+        // A week's and a month's come at midnight and are told by the date, a day's and a year's at the hour the history began.
+        const clock = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: this.zone() });
+        const midnight = clock
+            .formatToParts(at)
+            .filter((part) => part.type === "hour" || part.type === "minute")
+            .every((part) => Number(part.value) === 0);
+        const thisYear = format(at, { year: "numeric" }) === format(Date.now(), { year: "numeric" });
+        const options: Intl.DateTimeFormatOptions = {
+            day: "numeric",
+            month: "numeric",
+            ...(thisYear ? {} : { year: "numeric" }),
+            ...(midnight ? {} : { hour: "numeric", minute: "2-digit" }),
+        };
+        return this.text("card.estimate_from").replace("{date}", format(at, options));
+    }
+
     /**
      * What the period's total holds in fixed fees, as the card says it, or undefined when it holds none. The chart's bars
      * leave out a fee whose period is longer than a bar's, so this tells the total and the bars apart.
@@ -553,13 +577,19 @@ export class UtilityCostCard extends LitElement {
         const guess = this.estimated(site, view, bill);
         if (!guess) {
             // An hour has no estimate, and a part of one doesn't compare with a whole one.
-            return previous === undefined
+            const from = this.estimateFrom(view);
+            return previous === undefined && !from
                 ? nothing
                 : html`<div class="part estimate">
-                      ${row(
-                          this.text("card.previous"),
-                          html`${this.money(site, previous)} ${view.current ? nothing : this.change(bill.total, previous)}`,
-                      )}
+                      ${from ? html`<div class="row"><span class="row-label" title=${from}>${from}</span></div>` : nothing}
+                      ${
+                          previous === undefined
+                              ? nothing
+                              : row(
+                                    this.text("card.previous"),
+                                    html`${this.money(site, previous)} ${view.current ? nothing : this.change(bill.total, previous)}`,
+                                )
+                      }
                   </div>`;
         }
         const rest = view.rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
@@ -583,6 +613,10 @@ export class UtilityCostCard extends LitElement {
         const guess = this.estimated(site, view, bill);
         if (guess) {
             return html`<div class="estimate-line">${this.text("card.estimate")} <b>${this.money(site, guess.total)}</b></div>`;
+        }
+        const from = this.estimateFrom(view);
+        if (from) {
+            return html`<div class="estimate-line">${from}</div>`;
         }
         if (!view.previous) {
             return nothing;

@@ -354,7 +354,8 @@ and an estimate of the rest, which each period counts in the way that suits it.
 - **An hour** has no estimate.
 
 The estimate needs that much history in the statistics. A week's and a month's come once the site has 14 whole days of
-it, a day's a day after the site was added, and a year's a year after it. With the whole previous period in the
+it, a day's a day after the site was added, and a year's a year after it. Until then the card says when the estimate
+will show. With the whole previous period in the
 statistics, the estimate also shows what that period cost in all and up to the same point. An earlier period is compared
 with the one before it instead.
 

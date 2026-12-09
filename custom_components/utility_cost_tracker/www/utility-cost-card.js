@@ -1084,8 +1084,13 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
         const hours = byHours(site, await read2(start, today, "hour"), prices, now, to, zone);
         view.rest = { items: { ...view.rest.items, ...hours.items }, consumption: hours.consumption };
       }
+    } else {
+      const day = periodStart("day", since, zone);
+      view.estimateFrom = shift("day", day < since ? shift("day", day, 1, zone) : day, RATE_DAYS, zone);
     }
-  } else if (splits && cut >= since) {
+  } else if (splits && cut < since) {
+    view.estimateFrom = shift(period, since, 1, zone);
+  } else if (splits) {
     const day = periodStart("day", cut, zone);
     const next = shift("day", day, 1, zone);
     const hours = await read2(day, next, "hour");
@@ -1287,6 +1292,7 @@ var en_default = {
     average: "average {price}",
     average_short: "avg. {price}",
     estimate: "Estimate for the whole period",
+    estimate_from: "The estimate shows from {date}",
     estimate_short: "estimate {amount}",
     so_far: "So far",
     rest: "The rest as in the previous period",
@@ -1455,6 +1461,7 @@ var fi_default = {
     average: "keskim\xE4\xE4rin {price}",
     average_short: "ka. {price}",
     estimate: "Arvio koko jaksolle",
+    estimate_from: "Arvio n\xE4kyy {date} alkaen",
     estimate_short: "arvio {amount}",
     so_far: "T\xE4h\xE4n asti",
     rest: "Loppu kuten edellisess\xE4 jaksossa",
@@ -3819,6 +3826,24 @@ var UtilityCostCard = class extends i4 {
             </div>
         </div>`;
   }
+  /** When the period under way gets its estimate, as the card says it, while the site's history is too short for one. */
+  estimateFrom(view) {
+    if (view.estimateFrom === void 0) {
+      return void 0;
+    }
+    const format = (at2, options2) => new Intl.DateTimeFormat(this.language(), { ...options2, timeZone: this.zone() }).format(at2);
+    const at = view.estimateFrom;
+    const clock2 = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "numeric", hourCycle: "h23", timeZone: this.zone() });
+    const midnight = clock2.formatToParts(at).filter((part) => part.type === "hour" || part.type === "minute").every((part) => Number(part.value) === 0);
+    const thisYear = format(at, { year: "numeric" }) === format(Date.now(), { year: "numeric" });
+    const options = {
+      day: "numeric",
+      month: "numeric",
+      ...thisYear ? {} : { year: "numeric" },
+      ...midnight ? {} : { hour: "numeric", minute: "2-digit" }
+    };
+    return this.text("card.estimate_from").replace("{date}", format(at, options));
+  }
   /**
    * What the period's total holds in fixed fees, as the card says it, or undefined when it holds none. The chart's bars
    * leave out a fee whose period is longer than a bar's, so this tells the total and the bars apart.
@@ -3881,8 +3906,10 @@ var UtilityCostCard = class extends i4 {
     const previous = view.previous && shown(site, view.previous, view.period, this.options()).total;
     const guess = this.estimated(site, view, bill);
     if (!guess) {
-      return previous === void 0 ? A : b2`<div class="part estimate">
-                      ${row(
+      const from = this.estimateFrom(view);
+      return previous === void 0 && !from ? A : b2`<div class="part estimate">
+                      ${from ? b2`<div class="row"><span class="row-label" title=${from}>${from}</span></div>` : A}
+                      ${previous === void 0 ? A : row(
         this.text("card.previous"),
         b2`${this.money(site, previous)} ${view.current ? A : this.change(bill.total, previous)}`
       )}
@@ -3904,6 +3931,10 @@ var UtilityCostCard = class extends i4 {
     const guess = this.estimated(site, view, bill);
     if (guess) {
       return b2`<div class="estimate-line">${this.text("card.estimate")} <b>${this.money(site, guess.total)}</b></div>`;
+    }
+    const from = this.estimateFrom(view);
+    if (from) {
+      return b2`<div class="estimate-line">${from}</div>`;
     }
     if (!view.previous) {
       return A;

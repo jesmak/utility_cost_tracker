@@ -288,6 +288,28 @@ describe("the card", () => {
         expect(text(boxed, ".estimate")).toContain("The rest by the last 14 days");
     });
 
+    it("says when the estimate comes, in its box and as the line, while the history is too short for it", async () => {
+        const answers = monthBefore();
+        // Five days of history: the 14 whole days from midnight on 21 November end at midnight on 5 December.
+        const recent = { ...site(), since: "2026-11-20T10:00:00Z" };
+        const young: HomeAssistant = {
+            ...answers,
+            callWS: async <T>(message: Record<string, unknown>) =>
+                (message.type === "utility_cost_tracker/site" ? recent : await answers.callWS!(message)) as T,
+        };
+        expect(text(await card({ show_bill: false }, young), ".estimate")).toBe("The estimate shows from 12/5");
+        // Finnish writes the time with a full stop, and midnight still goes without it.
+        const finnish = { ...young, locale: { language: "fi" } };
+        expect(text(await card({ show_bill: false }, finnish), ".estimate")).toBe("Arvio näkyy 5.12. alkaen");
+        const element = document.createElement("utility-cost-card") as UtilityCostCard;
+        element.setConfig({ type: "custom:utility-cost-card", site: "home", show_bill: false, grid_options: { rows: 6 } } as never);
+        element.layout = "grid";
+        element.hass = young;
+        document.body.append(element);
+        await settled(element);
+        expect(text(element, ".estimate-line")).toBe("The estimate shows from 12/5");
+    });
+
     it("has the estimate without the previous period's rows when the history has the last days but not that period whole", async () => {
         const answers = monthBefore();
         const recent = { ...site(), since: new Date(Date.now() - 20 * 86_400_000).toISOString() };

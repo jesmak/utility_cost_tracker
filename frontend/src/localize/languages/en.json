@@ -47,6 +47,7 @@
         "average": "average {price}",
         "average_short": "avg. {price}",
         "estimate": "Estimate for the whole period",
+        "estimate_from": "The estimate shows from {date}",
         "estimate_short": "estimate {amount}",
         "so_far": "So far",
         "rest": "The rest as in the previous period",

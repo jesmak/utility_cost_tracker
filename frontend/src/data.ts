@@ -66,6 +66,8 @@ export interface View {
     rest?: Ledger;
     /** Whether the rest is counted from the last days, and not from the previous period. */
     rated?: boolean;
+    /** When the period under way gets its estimate, while the site's history is still too short for one. */
+    estimateFrom?: number;
     /** How much of the period has passed, 0 to 1. */
     elapsed: number;
     /** Whether the history reaches the period before. */
@@ -374,8 +376,14 @@ export async function loadView(
                 // The fees stay as the days have them.
                 view.rest = { items: { ...view.rest.items, ...hours.items }, consumption: hours.consumption };
             }
+        } else {
+            // The first midnight from the history's start, as the rate takes whole days only.
+            const day = periodStart("day", since, zone);
+            view.estimateFrom = shift("day", day < since ? shift("day", day, 1, zone) : day, RATE_DAYS, zone);
         }
-    } else if (splits && cut >= since) {
+    } else if (splits && cut < since) {
+        view.estimateFrom = shift(period, since, 1, zone);
+    } else if (splits) {
         // A day and a year borrow the previous one from the same point on: the rest of that day by its hours, then days.
         const day = periodStart("day", cut, zone);
         const next = shift("day", day, 1, zone);

@@ -286,6 +286,25 @@ describe("the rest of the period under way", () => {
         expect((await load(recorder(RATES, short).hass, "month", 0, previous, site(short))).rest).toBeUndefined();
     });
 
+    it("says when it comes while the history is too short for it", async () => {
+        // From 11:00 on 11 November the first whole day starts on the 12th, and 14 of them end at midnight on the 26th.
+        const short = at("2026-11-11T09:00:00Z");
+        const month = await load(recorder(RATES, short).hass, "month", 0, previous, site(short));
+        expect(month.estimateFrom).toBe(at("2026-11-25T22:00:00Z"));
+        // A history that starts at midnight counts that day whole.
+        const midnight = at("2026-11-12T22:00:00Z");
+        const week = await load(recorder(RATES, midnight).hass, "week", 0, previous, site(midnight));
+        expect(week.estimateFrom).toBe(at("2026-11-26T22:00:00Z"));
+        // A day and a year come a day and a year after the history began, at the same hour.
+        const today = at("2026-11-25T10:00:00Z");
+        expect((await load(recorder(RATES, today).hass, "day", 0, previous, site(today))).estimateFrom).toBe(at("2026-11-26T10:00:00Z"));
+        expect((await load(recorder(RATES, today).hass, "year", 0, previous, site(today))).estimateFrom).toBe(at("2027-11-25T10:00:00Z"));
+        // With the history it needs, an estimate and no notice.
+        const enough = await load(recorder(RATES).hass, "month", 0, previous);
+        expect(enough.rest).toBeDefined();
+        expect(enough.estimateFrom).toBeUndefined();
+    });
+
     it("of a day is yesterday from the same time on", async () => {
         const view = await load(recorder(RATES).hass, "day", 0);
         expect(view.rest!.items.spot.amount).toBeCloseTo(0.1 * TODAY_LEFT);
