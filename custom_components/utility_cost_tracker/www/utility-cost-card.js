@@ -1295,7 +1295,7 @@ var en_default = {
     previous_whole: "The previous whole period",
     previous: "The previous period",
     no_change: "\xB1 0 %",
-    fees_not_in_bars: "Fixed fees of {amount} are not in the bars",
+    includes_fees: "incl. fixed fees {amount}",
     before_tax: "Before tax",
     tax: "Tax",
     tax_rate: "Tax {rate} %",
@@ -1463,7 +1463,7 @@ var fi_default = {
     previous_whole: "Edellinen koko jakso",
     previous: "Edellinen jakso",
     no_change: "\xB1 0 %",
-    fees_not_in_bars: "Kiinte\xE4t maksut {amount} eiv\xE4t ole pylv\xE4iss\xE4",
+    includes_fees: "sis. kiinte\xE4t maksut {amount}",
     before_tax: "Veroton",
     tax: "Vero",
     tax_rate: "Vero {rate} %",
@@ -3622,7 +3622,7 @@ var UtilityCostCard = class extends i4 {
     const config = this.config;
     const bill = shown(site, view.ledger, view.period, this.options());
     const entries = !shows(config, "show_bill") && shows(config, "show_legend") ? this.legend(site, bill) : A;
-    const chart = shows(config, "show_chart") ? this.chart(site, view, bill, entries) : A;
+    const chart = shows(config, "show_chart") ? this.chart(site, view, entries) : A;
     const full = shows(config, "show_periods") || shows(config, "show_earlier");
     return b2`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
@@ -3726,6 +3726,7 @@ var UtilityCostCard = class extends i4 {
     const price = this.priceNow(site);
     const [label, detail] = this.label(view);
     const followed = this.followed(site);
+    const fees = this.fees(site, bill);
     return b2`
             <div class="part header">
                 <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
@@ -3769,7 +3770,13 @@ var UtilityCostCard = class extends i4 {
                           </button>
                       </div>` : b2`<div class="part plain-label">${label}</div>`}
             <div class="part amount">
-                <div class="total">${this.money(site, bill.total)}</div>
+                <div class="total-row">
+                    <div class="total">${this.money(site, bill.total)}</div>
+                    ${fees ? (
+      // On a narrow card the text is cut, and its title still has it whole.
+      b2`<small class="fees" title=${fees}>${fees}</small>`
+    ) : A}
+                </div>
                 ${shows(config, "show_consumption") ? b2`<div class="consumption">${this.consumption(site, view, bill)}</div>` : A}
                 ${this.sides(site, bill)} ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : A}
             </div>
@@ -3805,12 +3812,20 @@ var UtilityCostCard = class extends i4 {
                           <small>${this.samePrice(whole, paid) ? A : short(whole) ?? A}</small>
                       </div>` : A}
             <div class="value">
-                ${this.money(site, bill.total)}
+                <span title=${this.fees(site, bill) ?? A}>${this.money(site, bill.total)}</span>
                 <small title=${[average, said].filter(Boolean).join(" \xB7 ")}
                     >${average ? b2`<span>${average}</span>` : A}${now ?? A}</small
                 >
             </div>
         </div>`;
+  }
+  /**
+   * What the period's total holds in fixed fees, as the card says it, or undefined when it holds none. The chart's bars
+   * leave out a fee whose period is longer than a bar's, so this tells the total and the bars apart.
+   */
+  fees(site, bill) {
+    const fees = bill.elements.flatMap((element) => element.items).filter((item) => item.item.kind === "fixed_fee").reduce((sum, item) => sum + item.value, 0);
+    return Math.abs(fees) > 5e-3 ? this.text("card.includes_fees").replace("{amount}", this.money(site, fees)) : void 0;
   }
   /** Whether two prices per unit read the same as the card shows them. */
   samePrice(one, other) {
@@ -3958,7 +3973,7 @@ var UtilityCostCard = class extends i4 {
         </div>`;
   }
   /** The bars and the line, with the legend's entries over them. */
-  chart(site, view, bill, entries) {
+  chart(site, view, entries) {
     const part = PARTS[view.period];
     if (!view.columns || !part) {
       return A;
@@ -3968,7 +3983,6 @@ var UtilityCostCard = class extends i4 {
     const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
     const top = Math.max(...columns.map((column) => sum(column.bill.segments)), 0);
     const bottom = Math.max(...columns.map((column) => sum(column.bill.against)), 0);
-    const fees = bill.elements.flatMap((element) => element.items).filter((item) => !inPeriod(item.item, part)).reduce((sum2, item) => sum2 + item.value, 0);
     const tallest = Math.max(top, bottom);
     const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
     const rates = (view.line ?? []).filter((point) => point.end > point.start).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS4 / (point.end - point.start) }));
@@ -4051,7 +4065,6 @@ var UtilityCostCard = class extends i4 {
     })}
                 </div>
             </div>
-            ${Math.abs(fees) > 5e-3 ? b2`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>` : A}
         </div>`;
   }
   /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */
@@ -4475,7 +4488,6 @@ var UtilityCostCard = class extends i4 {
                 .value small,
                 .row-label,
                 .line-name,
-                .note,
                 .consumption,
                 .plain-label {
                     white-space: nowrap;
@@ -4559,12 +4571,27 @@ var UtilityCostCard = class extends i4 {
                     font-size: 12.5px;
                     color: var(--secondary-text-color);
                 }
+                .total-row {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 8px;
+                }
                 .total {
                     font-size: 34px;
                     font-weight: 700;
                     letter-spacing: -0.5px;
                     line-height: ${TOTAL_HEIGHT}px;
                     white-space: nowrap;
+                }
+                .fees {
+                    min-width: 0;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    font-size: 12px;
+                    font-weight: 400;
+                    letter-spacing: normal;
+                    color: var(--secondary-text-color);
                 }
                 .consumption {
                     height: ${CONSUMPTION_HEIGHT}px;
@@ -4941,12 +4968,6 @@ var UtilityCostCard = class extends i4 {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-                .note {
-                    height: 16px;
-                    line-height: 16px;
-                    font-size: 11px;
-                    color: var(--secondary-text-color);
                 }
                 .dot {
                     display: inline-block;

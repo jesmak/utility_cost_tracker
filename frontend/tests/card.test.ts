@@ -179,6 +179,7 @@ describe("the card", () => {
         });
         expect(all(element, ".header, .periods, .earlier, .bill")).toEqual([]);
         expect(text(element, ".value")).toContain("€115.46");
+        expect(all(element, ".value > span")[0].title).toBe("incl. fixed fees €16.32");
         expect(all(element, ".value small > span").map((part) => part.textContent)).toEqual(["avg. 19.83 c/kWh", "now 17.00 c/kWh"]);
         expect(all(element, ".guess")).toEqual([]);
         expect(all(element, ".share i")).toHaveLength(3);
@@ -189,17 +190,17 @@ describe("the card", () => {
         ]);
     });
 
-    it("draws a bar for each part of the period, and tells what the bars leave out", async () => {
+    it("draws a bar for each part of the period, and tells by the total what fixed fees it holds", async () => {
         const element = await card({ show_estimate: false });
         expect(all(element, ".column").length).toBeGreaterThanOrEqual(28);
         expect(all(element, ".column.current")).toHaveLength(1);
-        expect(text(element, ".note")).toBe("Fixed fees of €16.32 are not in the bars");
+        expect(text(element, ".fees")).toBe("incl. fixed fees €16.32");
     });
 
-    it("leaves the note out when the bars hold the whole bill, so it takes no room", async () => {
+    it("says nothing of fixed fees for a period whose total holds none", async () => {
         const element = await card({ show_estimate: false, period: "day" });
         expect(all(element, ".column").length).toBeGreaterThan(0);
-        expect(all(element, ".note")).toEqual([]);
+        expect(all(element, ".fees")).toEqual([]);
     });
 
     it("lists removed items under a heading of their own, on a site with one element too", async () => {

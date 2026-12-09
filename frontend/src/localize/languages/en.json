@@ -55,7 +55,7 @@
         "previous_whole": "The previous whole period",
         "previous": "The previous period",
         "no_change": "± 0 %",
-        "fees_not_in_bars": "Fixed fees of {amount} are not in the bars",
+        "includes_fees": "incl. fixed fees {amount}",
         "before_tax": "Before tax",
         "tax": "Tax",
         "tax_rate": "Tax {rate} %",

@@ -55,7 +55,7 @@
         "previous_whole": "Edellinen koko jakso",
         "previous": "Edellinen jakso",
         "no_change": "± 0 %",
-        "fees_not_in_bars": "Kiinteät maksut {amount} eivät ole pylväissä",
+        "includes_fees": "sis. kiinteät maksut {amount}",
         "before_tax": "Veroton",
         "tax": "Vero",
         "tax_rate": "Vero {rate} %",

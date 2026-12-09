@@ -363,8 +363,8 @@ with the one before it instead.
 A day is drawn by its hours, a week and a month by their days and a year by its months, each bar stacked by element.
 On a site with [income](#income), the side that counts up is stacked over zero and the other under it, with a mark at
 each bar's net. The bar under way is marked on the baseline. The cost's scale is on the left. An hour has no chart. A
-fixed fee of a period longer than a bar's belongs to no single bar, so it is left out of the bars, and the card says how
-much they leave out.
+fixed fee of a period longer than a bar's belongs to no single bar, so it is left out of the bars. The period's total
+says beside it how much it holds in fixed fees.
 
 An item removed from the site stays in the earlier periods it has history in, listed under Removed items. The periods
 under way leave it out at once, and have it again once they have ended. It is left out of the average price, as the

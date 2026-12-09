@@ -11,7 +11,7 @@ import type { CSSResultGroup, PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import { CARD_VERSION, DEFAULT_SCROLL_INDICATOR, DOMAIN, ICONS, RATE_DAYS, REFRESH_MS } from "./const";
-import { REMOVED, add, averagePrice, defaultPositive, emptyLedger, inPeriod, listed, sells, shown } from "./cost";
+import { REMOVED, add, averagePrice, defaultPositive, emptyLedger, listed, sells, shown } from "./cost";
 import type { Options, Segment, Shown } from "./cost";
 import { StatisticsCache, loadView } from "./data";
 import type { Column, View } from "./data";
@@ -229,7 +229,7 @@ export class UtilityCostCard extends LitElement {
         const config = this.config;
         const bill = shown(site, view.ledger, view.period, this.options());
         const entries = !shows(config, "show_bill") && shows(config, "show_legend") ? this.legend(site, bill) : nothing;
-        const chart = shows(config, "show_chart") ? this.chart(site, view, bill, entries) : nothing;
+        const chart = shows(config, "show_chart") ? this.chart(site, view, entries) : nothing;
         const full = shows(config, "show_periods") || shows(config, "show_earlier");
         return html`
             <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
@@ -351,6 +351,7 @@ export class UtilityCostCard extends LitElement {
         const price = this.priceNow(site);
         const [label, detail] = this.label(view);
         const followed = this.followed(site);
+        const fees = this.fees(site, bill);
         return html`
             <div class="part header">
                 <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
@@ -407,7 +408,15 @@ export class UtilityCostCard extends LitElement {
                     : html`<div class="part plain-label">${label}</div>`
             }
             <div class="part amount">
-                <div class="total">${this.money(site, bill.total)}</div>
+                <div class="total-row">
+                    <div class="total">${this.money(site, bill.total)}</div>
+                    ${
+                        fees
+                            ? // On a narrow card the text is cut, and its title still has it whole.
+                              html`<small class="fees" title=${fees}>${fees}</small>`
+                            : nothing
+                    }
+                </div>
                 ${shows(config, "show_consumption") ? html`<div class="consumption">${this.consumption(site, view, bill)}</div>` : nothing}
                 ${this.sides(site, bill)} ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : nothing}
             </div>
@@ -457,12 +466,24 @@ export class UtilityCostCard extends LitElement {
                     : nothing
             }
             <div class="value">
-                ${this.money(site, bill.total)}
+                <span title=${this.fees(site, bill) ?? nothing}>${this.money(site, bill.total)}</span>
                 <small title=${[average, said].filter(Boolean).join(" · ")}
                     >${average ? html`<span>${average}</span>` : nothing}${now ?? nothing}</small
                 >
             </div>
         </div>`;
+    }
+
+    /**
+     * What the period's total holds in fixed fees, as the card says it, or undefined when it holds none. The chart's bars
+     * leave out a fee whose period is longer than a bar's, so this tells the total and the bars apart.
+     */
+    private fees(site: Site, bill: Shown): string | undefined {
+        const fees = bill.elements
+            .flatMap((element) => element.items)
+            .filter((item) => item.item.kind === "fixed_fee")
+            .reduce((sum, item) => sum + item.value, 0);
+        return Math.abs(fees) > 0.005 ? this.text("card.includes_fees").replace("{amount}", this.money(site, fees)) : undefined;
     }
 
     /** Whether two prices per unit read the same as the card shows them. */
@@ -649,7 +670,7 @@ export class UtilityCostCard extends LitElement {
     }
 
     /** The bars and the line, with the legend's entries over them. */
-    private chart(site: Site, view: View, bill: Shown, entries: TemplateResult | typeof nothing): TemplateResult | typeof nothing {
+    private chart(site: Site, view: View, entries: TemplateResult | typeof nothing): TemplateResult | typeof nothing {
         const part = PARTS[view.period];
         if (!view.columns || !part) {
             return nothing;
@@ -660,11 +681,6 @@ export class UtilityCostCard extends LitElement {
         const top = Math.max(...columns.map((column) => sum(column.bill.segments)), 0);
         // The other side goes down from zero, as income does under costs.
         const bottom = Math.max(...columns.map((column) => sum(column.bill.against)), 0);
-        // What the period's bill has that none of its parts do: the fixed fees of a period longer than a bar's.
-        const fees = bill.elements
-            .flatMap((element) => element.items)
-            .filter((item) => !inPeriod(item.item, part))
-            .reduce((sum, item) => sum + item.value, 0);
         // A chart whose tallest bar is under five cents is read in tenths of a cent, as it would otherwise show zeros.
         const tallest = Math.max(top, bottom);
         const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
@@ -787,11 +803,6 @@ export class UtilityCostCard extends LitElement {
                     })}
                 </div>
             </div>
-            ${
-                Math.abs(fees) > 0.005
-                    ? html`<div class="note">${this.text("card.fees_not_in_bars").replace("{amount}", this.money(site, fees))}</div>`
-                    : nothing
-            }
         </div>`;
     }
 
@@ -1301,7 +1312,6 @@ export class UtilityCostCard extends LitElement {
                 .value small,
                 .row-label,
                 .line-name,
-                .note,
                 .consumption,
                 .plain-label {
                     white-space: nowrap;
@@ -1385,12 +1395,27 @@ export class UtilityCostCard extends LitElement {
                     font-size: 12.5px;
                     color: var(--secondary-text-color);
                 }
+                .total-row {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 8px;
+                }
                 .total {
                     font-size: 34px;
                     font-weight: 700;
                     letter-spacing: -0.5px;
                     line-height: ${TOTAL_HEIGHT}px;
                     white-space: nowrap;
+                }
+                .fees {
+                    min-width: 0;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    font-size: 12px;
+                    font-weight: 400;
+                    letter-spacing: normal;
+                    color: var(--secondary-text-color);
                 }
                 .consumption {
                     height: ${CONSUMPTION_HEIGHT}px;
@@ -1767,12 +1792,6 @@ export class UtilityCostCard extends LitElement {
                     position: absolute;
                     transform: translateX(-50%);
                     white-space: nowrap;
-                }
-                .note {
-                    height: 16px;
-                    line-height: 16px;
-                    font-size: 11px;
-                    color: var(--secondary-text-color);
                 }
                 .dot {
                     display: inline-block;
