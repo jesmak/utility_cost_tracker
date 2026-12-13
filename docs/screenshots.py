@@ -196,7 +196,7 @@ def water(month_start: datetime) -> tuple[dict, dict]:
         ],
         "removed": [],
         "consumption_statistic": f"{DOMAIN}:water_consumption",
-        "meter": {"entity": "sensor.home_water_meter", "factor": 1},
+        "meter": {"entity": "sensor.home_water_meter"},
         "periods": {"month": {"start": month_start.isoformat(), "consumption": used, "items": items}},
         "since": month_start.isoformat(),
         "sums": items,
@@ -269,7 +269,7 @@ def main() -> None:
         ],
         "removed": [],
         "consumption_statistic": statistic("consumption"),
-        "meter": {"entity": "sensor.home_electricity_meter", "factor": 1},
+        "meter": {"entity": "sensor.home_electricity_meter"},
         "periods": {
             period: {"start": start.isoformat(), "consumption": round(sums["kwh"], 6), "items": amounts(sums)}
             for period, (start, sums) in periods.items()
@@ -283,7 +283,7 @@ def main() -> None:
     water_site, water_statistics = water(month_start)
     price = "sensor.home_electricity_price_now"
     card = {"type": "custom:utility-cost-card", "site": ENTRY}
-    head = {"show_periods": False, "show_earlier": False, "show_bill": False}
+    compact = card | {"layout": "compact"}
     view = {
         "type": "sections",
         "max_columns": 2,
@@ -299,8 +299,8 @@ def main() -> None:
                 "type": "grid",
                 "cards": [
                     {"type": "heading", "heading": "Today and this week", "icon": "mdi:lightning-bolt"},
-                    card | head | {"period": "day"},
-                    card | head | {"period": "week", "show_chart": False, "show_share": True, "show_legend": False},
+                    compact | {"period": "day"},
+                    compact | {"period": "week", "show_chart": False, "show_legend": False},
                     {"type": "tile", "entity": price, "name": "Price now", "icon": "mdi:cash-clock"},
                     {"type": "heading", "heading": "Water", "icon": "mdi:water"},
                     {

@@ -86,7 +86,7 @@ export interface Shown {
 }
 
 /** Whether the element is on the side that counts up. */
-export function countsUp(element: SiteElement, positive: Positive): boolean {
+function countsUp(element: SiteElement, positive: Positive): boolean {
     return Boolean(element.income) === (positive === "income");
 }
 
@@ -96,7 +96,7 @@ export function defaultPositive(site: Site): Positive {
 }
 
 /** Whether an item belongs in a period's bill: a fixed fee only in periods as long as its own. */
-export function inPeriod(item: SiteItem, period: Period): boolean {
+function inPeriod(item: SiteItem, period: Period): boolean {
     return item.kind !== "fixed_fee" || item.fee_period === null || covers(period, item.fee_period);
 }
 
@@ -120,7 +120,7 @@ export function elementColor(site: Site, element: SiteElement, colors: Record<st
 }
 
 /** A picked item's colour: its element's, mixed towards the text colour a step further for each picked item before it. */
-export function itemColor(site: Site, item: SiteItem, picked: string[], colors?: Record<string, string>): string | undefined {
+function itemColor(site: Site, item: SiteItem, picked: string[], colors?: Record<string, string>): string | undefined {
     const mine = site.items.filter((other) => other.element === item.element && picked.includes(other.id));
     const place = mine.indexOf(item);
     const element = site.elements.find((candidate) => candidate.id === item.element);

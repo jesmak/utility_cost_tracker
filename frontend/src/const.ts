@@ -1,5 +1,3 @@
-import type { ScrollIndicator } from "./fade";
-
 /** Replaced at build time with the integration's version from manifest.json. */
 declare const __CARD_VERSION__: string;
 
@@ -7,11 +5,11 @@ export const CARD_VERSION = __CARD_VERSION__;
 
 export const DOMAIN = "utility_cost_tracker";
 
-/** A held card's bill shows both its fading edges and a thin scrollbar. */
-export const DEFAULT_SCROLL_INDICATOR: ScrollIndicator = "both";
-
 /** How often the card asks for the site again. The integration counts every reading, but tells no one. */
 export const REFRESH_MS = 60_000;
+
+/** How often the prices are asked for again. A new day's come once a day. */
+export const PRICES_MS = 5 * 60_000;
 
 /**
  * How long after the hour the statistics are asked again. The integration writes an ended hour at the first minute of
@@ -25,10 +23,20 @@ export const RATE_DAYS = 14;
 /** An icon per utility, as the integration's sensors have. */
 export const ICONS: Record<string, string> = {
     electricity: "mdi:lightning-bolt",
+    electricity_production: "mdi:solar-power",
     water: "mdi:water",
     gas: "mdi:fire",
     district_heating: "mdi:radiator",
     other: "mdi:cash",
+};
+
+/** A period's icon in the switch, where the names don't fit. */
+export const PERIOD_ICONS: Record<string, string> = {
+    hour: "mdi:clock-outline",
+    day: "mdi:calendar-today",
+    week: "mdi:calendar-week",
+    month: "mdi:calendar-month",
+    year: "mdi:calendar-blank",
 };
 
 /** The names of the elements' main colours in turn, as Home Assistant names its colours (`--<name>-color`). */

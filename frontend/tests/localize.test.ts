@@ -31,7 +31,7 @@ describe("languages", () => {
         expect(keys(language(code)).sort()).toEqual(keys(language("en")).sort());
     });
 
-    it("fall back to English for a text a language lacks, and to the key for one nobody has", () => {
+    it("fall back to English for a language nobody has written, and to the key for a text nobody has", () => {
         expect(translate("fi", "common.name")).toBe("Käyttökulut");
         expect(translate("xx", "common.name")).toBe(translate("en", "common.name"));
         expect(translate("fi-FI", "common.name")).toBe("Käyttökulut");

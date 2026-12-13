@@ -5,6 +5,7 @@ import {
     changingOnly,
     hasBoth,
     matched,
+    medianPrice,
     meanMiss,
     priceDigits,
     range,
@@ -12,8 +13,9 @@ import {
     shade,
     slotAt,
     sortedThresholds,
+    stretchSteps,
+    stretches,
     thresholdColor,
-    tiles,
 } from "../src/prices";
 import type { PriceRows } from "../src/prices";
 
@@ -159,21 +161,49 @@ describe("the changing price", () => {
     });
 });
 
-describe("the tiles", () => {
-    const known = readPrices(
-        site(),
-        rows(2, (quarter) => [1, 9, 4, 6, 5, 5, 5, 5][quarter]),
-    ).known;
+describe("the cheapest and the most expensive stretch", () => {
+    const slots = (energy: number[]) =>
+        readPrices(
+            site(),
+            rows(energy.length / 4, (quarter) => energy[quarter]),
+        ).known;
+    const known = slots([1, 9, 4, 6, 5, 5, 2, 5]);
+    const minutes = (count: number) => (count * HOUR_MS) / 60;
 
-    it("are of the slots still ahead or under way", () => {
-        const found = tiles(known, START + 0.3 * HOUR_MS)!;
-        expect(found.cheapest.total).toBe(9);
-        expect(found.dearest.total).toBe(14);
-        expect(found.average).toBeCloseTo((14 + 9 + 11 + 4 * 10) / 7);
+    it("are the slots in a row with the lowest and the highest mean", () => {
+        const { cheapest, dearest } = stretches(known, minutes(30));
+        expect([cheapest!.start, cheapest!.end]).toEqual([START + minutes(75), START + minutes(105)]);
+        expect(cheapest!.mean).toBeCloseTo(8.5);
+        expect(dearest!.start).toBe(START + minutes(15));
+        expect(dearest!.mean).toBeCloseTo(11.5);
     });
 
-    it("are left out when one slot is left", () => {
-        expect(tiles(known, START + 1.8 * HOUR_MS)).toBeUndefined();
+    it("are the first of those alike, and none when the slots don't last as long", () => {
+        expect(stretches(slots([3, 3, 3, 3]), minutes(30)).dearest!.start).toBe(START);
+        expect(stretches(known, minutes(150))).toEqual({});
+        expect(stretches([], minutes(15))).toEqual({});
+    });
+
+    it("don't reach over a gap in the prices", () => {
+        const { cheapest } = stretches([...known.slice(0, 2), ...known.slice(3)], minutes(45));
+        expect(cheapest!.start).toBeGreaterThanOrEqual(START + minutes(45));
+    });
+
+    it("can be looked for at the lengths whole slots make", () => {
+        expect(stretchSteps(known)).toEqual([15, 30, 45, 60, 90, 120]);
+        const hourly = known.filter((_, index) => index % 4 === 0).map((slot) => ({ ...slot, end: slot.start + HOUR_MS }));
+        expect(stretchSteps(hourly)).toEqual([60, 120]);
+        // A price of a day has the day alone.
+        expect(stretchSteps([{ ...known[0], end: START + 24 * HOUR_MS }])).toEqual([1440]);
+        expect(stretchSteps([])).toEqual([]);
+    });
+
+    it("has the median by time, between two when it falls there", () => {
+        const price = (slot: { total: number }) => slot.total;
+        expect(medianPrice(known, price)).toBe(10);
+        expect(medianPrice(slots([1, 2, 4, 9]), price)).toBe(8);
+        // A long slot weighs by its length.
+        expect(medianPrice([{ ...known[0], end: START + 3 * HOUR_MS }, ...known.slice(1)], price)).toBe(6);
     });
 });
 
@@ -205,5 +235,10 @@ describe("the colours", () => {
 it("tells small prices apart by more decimals", () => {
     const slot = (total: number) => [{ start: 0, end: 1, total, whole: total, prices: {} }];
     expect([0.12, 1.3, 12, -20].map((total) => priceDigits(slot(total)))).toEqual([4, 3, 2, 2]);
-    expect(slotAt(slot(1), 1)).toBeUndefined();
+});
+
+it("finds no slot at the moment the last one ends", () => {
+    const slots = [{ start: 0, end: 1, total: 1, whole: 1, prices: {} }];
+    expect(slotAt(slots, 0)).toBe(slots[0]);
+    expect(slotAt(slots, 1)).toBeUndefined();
 });

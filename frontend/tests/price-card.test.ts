@@ -37,7 +37,7 @@ async function show(config: Record<string, unknown> = {}, answer: () => PriceRow
     card.hass = hass(answer);
     document.body.append(card);
     await vi.waitFor(() => {
-        if (!card.renderRoot.querySelector(".header, .message")?.textContent?.trim()) throw new Error("not read yet");
+        if (!card.renderRoot.querySelector(".look-title, .look-line-main, .message")?.textContent?.trim()) throw new Error("not read yet");
     });
     await card.updateComplete;
     return card;
@@ -59,8 +59,8 @@ afterEach(() => {
 describe("the price card", () => {
     it("shows the current price, its split, the charts, the match and the tiles", async () => {
         const card = await show();
-        expect(text(card, ".current")).toBe("15.00 c/kWh");
-        expect(text(card, ".split")).toBe("Energy 10.00 · Transfer 5.00");
+        expect(text(card, ".big")).toBe("15.00 c/kWh");
+        expect(text(card, ".look-sub")).toBe("12:00 PM–1:00 PM · Energy 10.00 · Transfer 5.00");
         // Six hours back and all that is known ahead, then two days predicted. Each bar has two parts.
         expect(all(card, ".known g")).toHaveLength(20);
         expect(all(card, ".known g.past")).toHaveLength(6);
@@ -68,21 +68,21 @@ describe("the price card", () => {
         expect(all(card, ".ahead g")).toHaveLength(48);
         expect(all(card, ".known .predicted")).toHaveLength(1);
         expect(all(card, ".ahead .predicted")).toHaveLength(0);
-        expect(text(card, ".line b")).toBe("1.00 c/kWh");
+        expect(text(card, ".ahead .chart-heading")).toBe("Predictionoff by 1.00 c/kWh on average");
         // The dearest of the known is past midnight, so its day is said.
         expect(all(card, ".tile").map((tile) => tile.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-            "Cheapest15.00 c/kWh12:00 PM",
-            "Average21.50 c/kWh",
-            "Most expensive28.00 c/kWhFri 1:00 AM",
+            "Cheapest 1 h 15.00c/kWh 12:00 PM–1:00 PM",
+            "Average 21.50c/kWh until Fri 2:00 AM",
+            "Most expensive 1 h 28.00c/kWh Fri 1:00 AM–2:00 AM",
         ]);
-        expect(text(card, ".legend")).toContain("prediction");
+        expect(text(card, ".look-legend")).toContain("predict");
     });
 
     it("keeps the leading zero of a 24-hour clock", async () => {
         const card = await show();
         card.hass = { ...hass(rows), locale: { language: "fi" } };
         await card.updateComplete;
-        expect(all(card, ".tile").at(-1)!.textContent).toContain("pe 01.00");
+        expect(all(card, ".tile").at(-1)!.textContent).toContain("pe 01.00–02.00");
     });
 
     it("leaves out the parts switched off, and the second chart when nothing is predicted", async () => {
@@ -90,16 +90,18 @@ describe("the price card", () => {
             show_current: false,
             show_split: false,
             show_match: false,
-            show_tiles: false,
+            show_cheapest: false,
+            show_mean: false,
+            show_dearest: false,
             show_prediction: false,
             show_price_legend: false,
         });
-        for (const selector of [".now", ".predicted", ".line", ".tile", ".ahead", ".legend"]) {
+        for (const selector of [".big", ".predicted", ".chart-heading", ".tile", ".stepper", ".ahead", ".look-legend"]) {
             expect(all(off, selector)).toHaveLength(0);
         }
         const without = await show({}, () => ({ ...rows(), ahead: [], predicted: [] }));
-        expect(all(without, ".ahead, .predicted, .line")).toHaveLength(0);
-        expect(text(without, ".legend")).not.toContain("prediction");
+        expect(all(without, ".ahead, .predicted, .chart-heading")).toHaveLength(0);
+        expect(text(without, ".look-legend")).not.toContain("predict");
     });
 
     it("colours whole bars by the thresholds, or splits them in shades of one", async () => {
@@ -110,7 +112,7 @@ describe("the price card", () => {
         const whole = await show({ color_by: "thresholds", thresholds });
         expect(all(whole, ".known g rect")).toHaveLength(20);
         expect(all(whole, ".known g rect").at(-1)?.getAttribute("style")).toContain("--red-color");
-        expect(text(whole, ".legend")).toMatch(/^< 20 ?≥ 20 ?prediction$/);
+        expect(text(whole, ".look-legend")).toMatch(/^< 20 ?≥ 20 c\/kWh ?predict/);
         const split = await show({ color_by: "thresholds", thresholds, split_thresholds: true });
         expect(all(split, ".known g rect")).toHaveLength(40);
         expect(all(split, ".known g rect")[0].getAttribute("style")).toContain("color-mix");
@@ -134,16 +136,15 @@ describe("the price card", () => {
         // At 12 for the energy, the total 17 has no say.
         expect(colors("g:nth-of-type(8)")[1]).toContain("--green-color");
         expect(colors("g:nth-of-type(9)")[1]).toContain("--red-color");
-        expect(text(card, ".legend")).toContain("< 12");
+        expect(text(card, ".look-legend")).toContain("< 12");
         // The energy's own 10, 16.5 on average, and 23.
-        expect(all(card, ".tile").map((tile) => tile.getAttribute("style"))).toEqual([
-            "--tint: var(--green-color)",
-            "--tint: var(--red-color)",
-            "--tint: var(--red-color)",
+        expect(all(card, ".tile").map((tile) => tile.querySelector(".tile-value span")!.getAttribute("style"))).toEqual([
+            "color: var(--green-color)",
+            "color: var(--red-color)",
+            "color: var(--red-color)",
         ]);
-        expect(card.renderRoot.querySelector(".current span")?.getAttribute("style")).toBe("color: var(--green-color)");
-        expect((await show()).renderRoot.querySelector(".current span")?.hasAttribute("style")).toBe(false);
-        expect(all(await show(), ".tinted")).toHaveLength(0);
+        expect(card.renderRoot.querySelector(".big span")?.getAttribute("style")).toBe("color: var(--green-color)");
+        expect((await show()).renderRoot.querySelector(".big span")?.hasAttribute("style")).toBe(false);
     });
 
     it("cuts the prediction to whole days", async () => {
@@ -154,21 +155,21 @@ describe("the price card", () => {
 
     it("switches to the changing price alone, and starts from the one set", async () => {
         const card = await show();
-        const [total, changing] = all(card, ".toggle button") as HTMLButtonElement[];
-        expect([total, changing].map((button) => button.textContent?.trim())).toEqual(["Total", "Energy"]);
+        const [total, changing] = all(card, ".segment") as HTMLButtonElement[];
+        expect([total, changing].map((button) => button.textContent?.trim())).toEqual(["Total price", "Energy"]);
         changing.click();
         await card.updateComplete;
-        expect(text(card, ".current")).toBe("10.00 c/kWh");
-        expect(all(card, ".split")).toHaveLength(0);
+        expect(text(card, ".big")).toBe("10.00 c/kWh");
+        expect(text(card, ".look-sub")).toBe("12:00 PM–1:00 PM · total price 15.00");
         expect(all(card, ".known g rect")).toHaveLength(20);
-        expect(text(card, ".line b")).toBe("1.00 c/kWh");
+        expect(text(card, ".chart-heading b")).toBe("1.00 c/kWh");
         total.click();
         await card.updateComplete;
-        expect(text(card, ".current")).toBe("15.00 c/kWh");
+        expect(text(card, ".big")).toBe("15.00 c/kWh");
 
         const set = await show({ scope: "changing", show_toggle: false });
-        expect(all(set, ".toggle")).toHaveLength(0);
-        expect(text(set, ".current")).toBe("10.00 c/kWh");
+        expect(all(set, ".segment")).toHaveLength(0);
+        expect(text(set, ".big")).toBe("10.00 c/kWh");
     });
 
     it("draws a negative price under zero", async () => {
@@ -205,8 +206,8 @@ describe("the price card", () => {
         plot.getBoundingClientRect = () => ({ left: 0, width: 200 }) as DOMRect;
         plot.dispatchEvent(new PointerEvent("pointerdown", { clientX: 65, pointerType: "touch" }));
         await card.updateComplete;
-        expect(text(card, ".tip")).toContain("12:00 PM–1:00 PM Total15.00");
-        expect(text(card, ".tip")).toContain("Predicted16.00 Difference−1.00");
+        expect(text(card, ".tip")).toContain("12:00 PM–1:00 PM Energy10.00 c/kWhTransfer5.00 c/kWh Total15.00 c/kWh");
+        expect(text(card, ".tip")).toContain("Predicted16.00 c/kWh Difference−1.00 c/kWh");
         // A finger lifted leaves it, and a tap elsewhere closes it.
         plot.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "touch" }));
         await card.updateComplete;
@@ -220,31 +221,36 @@ describe("the price card", () => {
         const predicted = await show({ show_chart: false });
         expect(all(predicted, ".known")).toHaveLength(0);
         expect(all(predicted, ".ahead")).toHaveLength(1);
-        expect(text(predicted, ".legend")).not.toContain("prediction");
-        expect(all(await show({ show_chart: false, show_prediction: false }), ".chart, .legend")).toHaveLength(0);
+        expect(text(predicted, ".look-legend")).not.toContain("prediction");
+        expect(all(await show({ show_chart: false, show_prediction: false }), ".chart, .look-legend")).toHaveLength(0);
         // Without a prediction to draw, too.
-        expect(all(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".chart, .legend")).toHaveLength(0);
+        const none = { ahead: [], predicted: [] };
+        expect(all(await show({ show_chart: false }, () => ({ ...rows(), ...none })), ".chart, .look-legend")).toHaveLength(0);
+        // A site that has had one keeps its chart's place while there is none.
+        expect(text(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".ahead .empty")).toBe("No prediction right now");
     });
 
     it("has the legend on the first chart, whose scale leaves room for it over the bars", async () => {
         const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18);
         const plot = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120);
         const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+        const whole = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
         try {
             const highest = (card: UtilityPriceCard, chart: string) =>
                 Math.min(...all(card, `${chart} g rect`).map((rect) => Number(rect.getAttribute("y"))));
             // 30 at the most in both charts, where their scales would end.
             const card = await show({ show_match: false }, () => rows(() => 25));
-            expect(all(card, ".known .legend")).toHaveLength(1);
-            expect(all(card, ".ahead .legend")).toHaveLength(0);
+            expect(all(card, ".known .look-legend")).toHaveLength(1);
+            expect(all(card, ".ahead .look-legend")).toHaveLength(0);
             await vi.waitFor(() => expect(highest(card, ".known")).toBeCloseTo(20));
             expect(highest(card, ".ahead")).toBeCloseTo(0);
             const alone = await show({ show_chart: false }, () => rows(() => 25));
-            expect(all(alone, ".ahead .legend")).toHaveLength(1);
+            expect(all(alone, ".ahead .look-legend")).toHaveLength(1);
         } finally {
             height.mockRestore();
             plot.mockRestore();
             width.mockRestore();
+            whole.mockRestore();
         }
     });
 
@@ -257,9 +263,10 @@ describe("the price card", () => {
     it("splits the current price only as the bars are", async () => {
         const thresholds = [{ value: 0, color: "green" }];
         const whole = { color_by: "thresholds", thresholds };
-        expect(all(await show(whole), ".split")).toHaveLength(0);
-        expect(all(await show({ ...whole, split_thresholds: true }), ".split")).toHaveLength(1);
-        expect(all(await show({ ...whole, show_chart: false, show_prediction: false }), ".split")).toHaveLength(1);
+        const splits = async (config: Record<string, unknown>) => text(await show(config), ".look-sub")?.includes("Transfer");
+        expect(await splits(whole)).toBe(false);
+        expect(await splits({ ...whole, split_thresholds: true })).toBe(true);
+        expect(await splits({ ...whole, show_chart: false, show_prediction: false })).toBe(true);
     });
 
     it("starts the prediction with the known prices the chart above leaves out", async () => {
@@ -281,7 +288,7 @@ describe("the price card", () => {
         const alone = await show({ hours_future: 6 }, () => ({ ...rows(), ahead: [] }));
         expect(all(alone, ".ahead g")).toHaveLength(8);
         expect(all(alone, ".boundary, .guess")).toHaveLength(0);
-        expect(text(alone, ".ahead .line")).not.toContain("Prediction");
+        expect(text(alone, ".ahead .chart-heading")).not.toContain("Prediction");
     });
 
     it("starts the prediction where it is set to", async () => {
@@ -310,8 +317,8 @@ describe("the price card", () => {
         };
         for (const prediction_start of ["known_end", "now", "chart_end"]) {
             const card = await show({ prediction_start }, late);
-            expect(text(card, ".ended")).toContain("Known prices ended on");
-            expect(all(card, ".known")).toHaveLength(0);
+            expect(text(card, ".look-sub")).toContain("Known prices ended on");
+            expect(all(card, ".known g")).toHaveLength(0);
             expect(all(card, ".ahead g.guess")).toHaveLength(39);
             expect(all(card, ".boundary")).toHaveLength(0);
             card.remove();
@@ -319,8 +326,7 @@ describe("the price card", () => {
         // The hours back still have some.
         const card = await show({ hours_past: 12 }, late);
         expect(all(card, ".known g.past")).toHaveLength(3);
-        expect(all(card, ".ended")).toHaveLength(1);
-        expect(all(await show({ show_prediction: false }, late), ".ended")).toHaveLength(1);
+        expect(text(card, ".look-sub")).toContain("Known prices ended on");
     });
 
     it("names a known price in the prediction's chart as known", async () => {
@@ -364,9 +370,12 @@ describe("the price card", () => {
             });
             await editor.updateComplete;
             const form = editor.renderRoot.querySelector("ha-form") as unknown as {
-                schema: { name: string; schema?: { name: string }[] }[];
+                schema: { name: string; selector?: { select?: { options: { value: string }[] } } }[];
             };
-            const all = form.schema.flatMap((entry) => [entry.name, ...(entry.schema ?? []).map((inner) => inner.name)]);
+            const all = form.schema.flatMap((entry) => [
+                entry.name,
+                ...(entry.name === "shown" ? entry.selector!.select!.options.map((option) => option.value) : []),
+            ]);
             return ["show_split", "split_thresholds", "grey_others"].filter((name) => all.includes(name));
         };
         expect(await names({})).toHaveLength(3);
@@ -407,8 +416,12 @@ describe("the price card", () => {
         expect(await saved({}, { prediction_start: "now" })).toHaveProperty("prediction_start", "now");
         expect(await saved({ prediction_start: "now" }, { prediction_start: "chart_end" })).not.toHaveProperty("prediction_start");
         // Switching the chart changes the default, and must not leave the old one behind as a choice.
-        expect(await saved({}, { show_chart: false })).not.toHaveProperty("prediction_start");
-        expect(await saved({ show_chart: false }, { show_chart: true })).not.toHaveProperty("prediction_start");
+        const ticked = async (config: Record<string, unknown>) => (await form(config)).data.shown as string[];
+        const without = (await ticked({})).filter((part) => part !== "show_chart");
+        const off = await saved({}, { shown: without });
+        expect(off).toHaveProperty("show_chart", false);
+        expect(off).not.toHaveProperty("prediction_start");
+        expect(await saved({ show_chart: false }, { shown: [...without, "show_chart"] })).not.toHaveProperty("prediction_start");
     });
 
     it("says when the site has no prices, and refuses settings it can't use", async () => {
@@ -417,6 +430,11 @@ describe("the price card", () => {
         );
         const card = document.createElement("utility-price-card") as UtilityPriceCard;
         for (const bad of [
+            { show_tiles: false },
+            { height_mode: "fixed" },
+            { layout: "compact" },
+            { prediction_rows: 1 },
+            { stretch_minutes: 50 },
             { hours_past: -1 },
             { hours_future: "x" },
             { color_by: "mood" },
@@ -428,5 +446,70 @@ describe("the price card", () => {
         ]) {
             expect(() => card.setConfig({ type: "custom:utility-price-card", ...bad } as never)).toThrow();
         }
+        expect(() => card.setConfig({ type: "custom:utility-price-card", show_tiles: false } as never)).toThrow("show_tiles");
+    });
+
+    it("shows 24 hours ahead by default, and counts the tiles from the hours the chart shows", async () => {
+        const days = () => {
+            const start = Date.parse(iso(0));
+            const at = (hour: number) => new Date(start + hour * HOUR).toISOString();
+            const known = Array.from({ length: 72 }, (_, hour) => [
+                at(hour),
+                at(hour + 1),
+                // Cheapest of all past the chart's end.
+                { energy: hour === 60 ? 1 : 20 - (hour === 30 ? 5 : 0), transfer: 0, total: hour === 60 ? 1 : 20 - (hour === 30 ? 5 : 0) },
+            ]) as PriceRows["known"];
+            return { known, ahead: [], predicted: [] };
+        };
+        const card = await show({}, days);
+        expect(all(card, ".known g")).toHaveLength(6 + 24);
+        expect(text(card, ".tile .tile-value")).toBe("15.00c/kWh");
+        // The same hours without the chart, and all of them when asked.
+        expect(text(await show({ show_chart: false }, days), ".tile .tile-value")).toBe("15.00c/kWh");
+        expect(text(await show({ hours_future: 72 }, days), ".tile .tile-value")).toBe("1.00c/kWh");
+    });
+
+    it("looks for the length set, changed with the buttons up to the time there is", async () => {
+        const card = await show({ stretch_minutes: 120 });
+        const buttons = all(card, ".stepper button") as HTMLButtonElement[];
+        expect(text(card, ".stepper b")).toBe("2 h");
+        expect(text(card, ".tile")).toBe("Cheapest 2 h 15.50c/kWh 12:00 PM–2:00 PM");
+        buttons[0].click();
+        await card.updateComplete;
+        expect(text(card, ".stepper b")).toBe("1 h");
+        // Hourly prices have nothing shorter.
+        expect(buttons[0].disabled).toBe(true);
+        expect(all(await show({ show_stepper: false }), ".stepper")).toHaveLength(0);
+        expect(all(await show({ show_cheapest: false, show_dearest: false }), ".stepper")).toHaveLength(0);
+        // Half an hour isn't to be had, so the next one up is shown.
+        expect(text(await show({ stretch_minutes: 30 }), ".stepper b")).toBe("1 h");
+    });
+
+    it("lights a tile's stretch in the chart under the pointer, and keeps it once pressed", async () => {
+        const card = await show({ show_median: true });
+        const tiles = all(card, ".tile") as HTMLElement[];
+        expect(tiles).toHaveLength(4);
+        tiles[0].dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+        await card.updateComplete;
+        expect(all(card, ".known rect.lit")).toHaveLength(1);
+        expect(all(card, ".known g.dim")).toHaveLength(19);
+        tiles[0].dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+        await card.updateComplete;
+        expect(all(card, ".lit, .dim")).toHaveLength(0);
+        tiles[1].click();
+        await card.updateComplete;
+        expect(all(card, ".level")).toHaveLength(1);
+        expect(tiles[1].getAttribute("aria-pressed")).toBe("true");
+        tiles[1].click();
+        await card.updateComplete;
+        expect(all(card, ".level")).toHaveLength(0);
+        // Without the chart there is nothing to light.
+        expect(all(await show({ show_chart: false }), "button.tile")).toHaveLength(0);
+    });
+
+    it("is a line with the price now and the cheapest time", async () => {
+        const card = await show({ layout: "line" });
+        expect(text(card, ".look-line-main")).toBe("15.00 c/kWh");
+        expect(text(card, ".look-line")).toContain("cheapest 1 h 12:00 PM–1:00 PM");
     });
 });

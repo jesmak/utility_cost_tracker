@@ -1,19 +1,33 @@
-import type { LovelaceCardConfig } from "./hass";
 import type { Threshold } from "./prices";
-import type { RowStepConfig } from "./rows";
+import type { SiteCardConfig } from "./types";
 
-/** The price card's parts, each switched on or off. All are on unless set to false. */
+export type PriceLayout = "full" | "line";
+export const PRICE_LAYOUTS: PriceLayout[] = ["full", "line"];
+
+/** The price card's parts in its order, each switched on or off. All but the median are on unless set to false. */
 export const PRICE_PARTS = [
     "show_toggle",
     "show_current",
     "show_split",
     "show_chart",
     "show_match",
-    "show_tiles",
+    "show_stepper",
+    "show_cheapest",
+    "show_mean",
+    "show_median",
+    "show_dearest",
     "show_prediction",
     "show_price_legend",
 ] as const;
 export type PricePart = (typeof PRICE_PARTS)[number];
+
+/** The figures of the known prices ahead, each a tile of its own. */
+export type Tile = "cheapest" | "mean" | "median" | "dearest";
+const TILES: Tile[] = ["cheapest", "mean", "median", "dearest"];
+
+export function tilesOf(config: UtilityPriceCardConfig): Tile[] {
+    return TILES.filter((tile) => showsPart(config, `show_${tile}`));
+}
 
 /** What the bars are coloured by: the elements they are made of, or the price against the thresholds. */
 export type ColorBy = "elements" | "thresholds";
@@ -28,14 +42,20 @@ export type PredictionStart = "known_end" | "now" | "chart_end";
 export const PREDICTION_STARTS: PredictionStart[] = ["known_end", "now", "chart_end"];
 
 export const DEFAULT_HOURS_PAST = 6;
+export const DEFAULT_HOURS_FUTURE = 24;
+/** The length in minutes the cheapest and the most expensive time are looked for at first. */
+export const DEFAULT_STRETCH = 60;
 
-export interface UtilityPriceCardConfig extends LovelaceCardConfig, RowStepConfig, Partial<Record<PricePart, boolean>> {
-    /** The site's config entry. */
-    site?: string;
-    title?: string;
+export interface UtilityPriceCardConfig extends SiteCardConfig, Partial<Record<PricePart, boolean>> {
+    /** The whole card, or one row that opens it. */
+    layout?: PriceLayout;
+    /** The prediction's chart's height in a sections view's rows, its heading and axis included. */
+    prediction_rows?: number | null;
+    /** How many minutes in a row the cheapest and the most expensive time are, before the card's own buttons change it. */
+    stretch_minutes?: number;
     /** The hours shown before the current one. */
     hours_past?: number;
-    /** The hours shown from the current one on. All that is known when left out. */
+    /** The hours shown from the current one on, which the tiles are counted from too. */
     hours_future?: number;
     /** The most days of the prediction shown, the first day included. All when left out. */
     prediction_days?: number;
@@ -81,5 +101,5 @@ export function showsSplit(config: UtilityPriceCardConfig | undefined): boolean 
 }
 
 export function showsPart(config: UtilityPriceCardConfig | undefined, part: PricePart): boolean {
-    return config?.[part] ?? true;
+    return config?.[part] ?? part !== "show_median";
 }

@@ -6482,8 +6482,7 @@
                     "removed": [],
                     "consumption_statistic": "utility_cost_tracker:home_consumption",
                     "meter": {
-                        "entity": "sensor.home_electricity_meter",
-                        "factor": 1
+                        "entity": "sensor.home_electricity_meter"
                     },
                     "periods": {
                         "day": {
@@ -6726,8 +6725,7 @@
                     "removed": [],
                     "consumption_statistic": "utility_cost_tracker:water_consumption",
                     "meter": {
-                        "entity": "sensor.home_water_meter",
-                        "factor": 1
+                        "entity": "sensor.home_water_meter"
                     },
                     "periods": {
                         "month": {
@@ -8919,20 +8917,15 @@
                             {
                                 "type": "custom:utility-cost-card",
                                 "site": "home",
-                                "show_periods": false,
-                                "show_earlier": false,
-                                "show_bill": false,
+                                "layout": "compact",
                                 "period": "day"
                             },
                             {
                                 "type": "custom:utility-cost-card",
                                 "site": "home",
-                                "show_periods": false,
-                                "show_earlier": false,
-                                "show_bill": false,
+                                "layout": "compact",
                                 "period": "week",
                                 "show_chart": false,
-                                "show_share": true,
                                 "show_legend": false
                             },
                             {

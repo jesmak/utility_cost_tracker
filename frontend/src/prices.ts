@@ -188,18 +188,71 @@ export function meanPrice(slots: Slot[], price: (slot: Slot) => number): number 
     return slots.reduce((sum, slot) => sum + price(slot) * (slot.end - slot.start), 0) / length;
 }
 
-/** The slots still ahead or under way, the cheapest and the dearest of them, and their mean. None when only one is left. */
-export function tiles(known: Slot[], now: number): { left: Slot[]; cheapest: Slot; dearest: Slot; average: number } | undefined {
-    const left = known.filter((slot) => slot.end > now);
-    if (left.length < 2) {
-        return undefined;
+/** Slots one after another, such as the cheapest hour, and their mean. */
+export interface Stretch {
+    start: number;
+    end: number;
+    slots: Slot[];
+    mean: number;
+}
+
+/**
+ * The cheapest and the most expensive stretch of that many milliseconds among the slots, the earlier of two alike. A
+ * stretch has whole slots, so one between two lengths is the longer. None when no slots in a row last as long.
+ */
+export function stretches(slots: Slot[], length: number): { cheapest?: Stretch; dearest?: Stretch } {
+    const found: { cheapest?: Stretch; dearest?: Stretch } = {};
+    let last = 0;
+    for (let first = 0; first < slots.length; first++) {
+        last = Math.max(last, first);
+        while (last < slots.length - 1 && slots[last].end - slots[first].start < length && slots[last + 1].start === slots[last].end) {
+            last++;
+        }
+        if (slots[last].end - slots[first].start < length) {
+            continue;
+        }
+        const held = slots.slice(first, last + 1);
+        const stretch = { start: held[0].start, end: slots[last].end, slots: held, mean: meanPrice(held, (slot) => slot.total) };
+        if (!found.cheapest || stretch.mean < found.cheapest.mean - 1e-9) {
+            found.cheapest = stretch;
+        }
+        if (!found.dearest || stretch.mean > found.dearest.mean + 1e-9) {
+            found.dearest = stretch;
+        }
     }
-    return {
-        left,
-        cheapest: left.reduce((best, slot) => (slot.total < best.total ? slot : best)),
-        dearest: left.reduce((best, slot) => (slot.total > best.total ? slot : best)),
-        average: meanPrice(left, (slot) => slot.total),
-    };
+    return found;
+}
+
+/** The price that half of the time is under. */
+export function medianPrice(slots: Slot[], price: (slot: Slot) => number): number {
+    const sorted = [...slots].sort((a, b) => price(a) - price(b));
+    const half = sorted.reduce((sum, slot) => sum + slot.end - slot.start, 0) / 2;
+    let passed = 0;
+    for (const [index, slot] of sorted.entries()) {
+        passed += slot.end - slot.start;
+        if (Math.abs(passed - half) < 1 && sorted[index + 1]) {
+            return (price(slot) + price(sorted[index + 1])) / 2;
+        }
+        if (passed > half) {
+            return price(slot);
+        }
+    }
+    return NaN;
+}
+
+const MINUTE_MS = 60_000;
+/** The lengths in minutes that the cheapest and the most expensive time can be looked for at. */
+export const STRETCHES = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720];
+
+/** The lengths in minutes the card's buttons go through: those of whole slots that fit in the time there is. */
+export function stretchSteps(slots: Slot[]): number[] {
+    if (!slots.length) {
+        return [];
+    }
+    const slot = Math.max(...slots.map((one) => one.end - one.start)) / MINUTE_MS;
+    const room = (slots.at(-1)!.end - slots[0].start) / MINUTE_MS;
+    const steps = STRETCHES.filter((minutes) => minutes % slot === 0 && minutes <= room);
+    return steps.length ? steps : [slot];
 }
 
 /** The thresholds with a value, the lowest first. */

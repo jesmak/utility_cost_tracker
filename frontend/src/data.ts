@@ -8,6 +8,7 @@ import type { Ledger } from "./cost";
 import type { HomeAssistant } from "./hass";
 import { PARTS, hourOf, periodStart, shift } from "./periods";
 import type { Period } from "./periods";
+import type { PriceRows } from "./prices";
 import type { Site } from "./types";
 
 const HOUR_MS = 3_600_000;
@@ -27,7 +28,7 @@ const BUCKETS: Record<Period, Bucket> = { hour: "hour", day: "hour", week: "hour
 const FIVE_MINUTES_MS = 300_000;
 
 /** A stretch of the period and what was consumed in it, for the line over the chart's bars. */
-export interface Point {
+interface Point {
     start: number;
     end: number;
     amount: number;
@@ -41,6 +42,8 @@ export interface Column {
     future: boolean;
     /** The one now is in. */
     current: boolean;
+    /** The history began in the middle of it. */
+    partial?: boolean;
 }
 
 export interface View {
@@ -50,7 +53,7 @@ export interface View {
     /** The period now is in. */
     current: boolean;
     ledger: Ledger;
-    /** The period in parts, for the chart. None for an hour. */
+    /** The period in parts, for the chart. None for an hour whose prices or consumption are no longer kept so finely. */
     columns?: Column[];
     /** The consumption over the period, in stretches as short as the history has them. */
     line?: Point[];
@@ -60,8 +63,8 @@ export interface View {
     previousSame?: Ledger;
     /**
      * What the rest of the period under way is estimated to hold. A month has it at the rate of the last days, and so have
-     * a day and a week, by the hours and the prices known ahead. A day without those and a year have it as the previous
-     * one went from the same point on. None for an hour, or without that history.
+     * an hour, a day and a week, by the hours and the prices known ahead. A day without those and a year have it as the
+     * previous one went from the same point on. None without that history.
      */
     rest?: Ledger;
     /** Whether the rest is counted from the last days, and not from the previous period. */
@@ -128,7 +131,7 @@ export class StatisticsCache {
 }
 
 /** What the statistics' rows that start in [from, to) add up to. A row that `cut` falls in counts for its part before it. */
-export function ledgerOf(site: Site, statistics: Statistics, from: number, to: number, cut = Infinity): Ledger {
+function ledgerOf(site: Site, statistics: Statistics, from: number, to: number, cut = Infinity): Ledger {
     const sum = (id: string) => {
         let total = 0;
         for (const row of statistics[id] ?? []) {
@@ -153,7 +156,7 @@ export function ledgerOf(site: Site, statistics: Statistics, from: number, to: n
  * from the period's own rows where it has any, so the two can't disagree on whether an hour was written, and from
  * `before` for a statistic with no row in the period yet.
  */
-export function running(site: Site, rows: Statistics, before: Statistics): Ledger {
+function running(site: Site, rows: Statistics, before: Statistics): Ledger {
     const last = (id: string) => rows[id]?.at(-1)?.sum ?? before[id]?.at(-1)?.sum ?? 0;
     const ledger = emptyLedger();
     for (const item of site.items) {
@@ -162,6 +165,80 @@ export function running(site: Site, rows: Statistics, before: Statistics): Ledge
     }
     ledger.consumption = site.consumed - last(site.consumption_statistic);
     return ledger;
+}
+
+/** Whether the site's prices change within an hour, which is what makes an hour worth showing in parts. */
+export function changesWithinHour(known: PriceRows["known"]): boolean {
+    const last = known.at(-1);
+    return last !== undefined && Date.parse(last[1]) - Date.parse(last[0]) < HOUR_MS;
+}
+
+/**
+ * An hour by its price slots. The statistics have each item by the hour only, so an item's hour is divided by what was
+ * consumed in each slot, and one whose price a sensor moves also by the price then. The parts add up to the hour. None
+ * when the meter's five minutes or the prices no longer reach back to it.
+ */
+export function hourParts(
+    site: Site,
+    ledger: Ledger,
+    used: Row[],
+    known: PriceRows["known"],
+    from: number,
+    to: number,
+    now: number,
+): Column[] | undefined {
+    const slots = known
+        .map(([start, end, prices]) => ({ start: Date.parse(start), end: Date.parse(end), prices }))
+        .filter((slot) => slot.start >= from && slot.end <= to);
+    const rows = used.filter((row) => row.start >= from && row.start < to);
+    const current = from <= now && now < to;
+    if (slots[0]?.start !== from || slots.at(-1)!.end !== to || (!rows.length && !current)) {
+        return undefined;
+    }
+    const amounts = slots.map((slot) =>
+        rows.filter((row) => row.start >= slot.start && row.start < slot.end).reduce((sum, row) => sum + Math.max(row.change ?? 0, 0), 0),
+    );
+    const consumed = amounts.reduce((sum, amount) => sum + amount, 0);
+    // Before the hour's first five minutes are written, all there is belongs to its first slot.
+    const even = amounts.map((amount, index) => (consumed > 0 ? amount / consumed : index ? 0 : 1));
+    const shares = (item: Site["items"][number]): number[] => {
+        if (item.kind === "fixed_fee") {
+            return even.map((_, index) => (index ? 0 : 1));
+        }
+        if (item.kind !== "sensor" || !(ledger.consumption > 0)) {
+            return even;
+        }
+        // The element's price less what its constant items come to is what the sensor's items cost in the slot.
+        const steady = site.items
+            .filter((other) => other.element === item.element && other.kind === "constant")
+            .map((other) => ledger.items[other.id] ?? { amount: 0, tax: 0 })
+            .reduce((sum, amount) => sum + amount.amount + amount.tax, 0);
+        const constant = (steady / ledger.consumption) * site.price_scale;
+        const weights = slots.map((slot, index) => amounts[index] * ((slot.prices[item.element] ?? 0) - constant));
+        const whole = weights.reduce((sum, weight) => sum + weight, 0);
+        const size = weights.reduce((sum, weight) => sum + Math.abs(weight), 0);
+        // Costs and income that all but cancel out would be divided by next to nothing.
+        return Math.abs(whole) > 0.05 * size ? weights.map((weight) => weight / whole) : even;
+    };
+    const divided = [
+        ...site.items.map((item) => ({ id: item.id, shares: shares(item) })),
+        ...(site.removed ?? []).map((item) => ({ id: item.id, shares: even })),
+    ];
+    return slots.map((slot, index) => ({
+        start: slot.start,
+        end: slot.end,
+        ledger: {
+            items: Object.fromEntries(
+                divided.map(({ id, shares: parts }) => {
+                    const amount = ledger.items[id] ?? { amount: 0, tax: 0 };
+                    return [id, { amount: amount.amount * parts[index], tax: amount.tax * parts[index] }];
+                }),
+            ),
+            consumption: ledger.consumption * even[index],
+        },
+        future: slot.start > now,
+        current: slot.start <= now && now < slot.end,
+    }));
 }
 
 /**
@@ -178,6 +255,7 @@ async function line(
     now: number,
     rows: Statistics,
     unwritten: number,
+    since: number,
 ): Promise<Point[]> {
     const points = (found: Row[] | undefined) =>
         (found ?? [])
@@ -185,7 +263,8 @@ async function line(
             .map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
     if (period === "day" && site.meter) {
         const read = await cache.read(hass, now, [site.meter.entity], from, to, "5minute", ["change"]);
-        const fine = points(read[site.meter.entity]);
+        // The meter's statistics reach further back than the site's history, and the bars don't.
+        const fine = points(read[site.meter.entity]).filter((point) => point.start >= since);
         if (fine.length) {
             return fine;
         }
@@ -201,10 +280,11 @@ async function line(
             coarse.push({ start, end: now, amount: unwritten });
         }
     }
-    return coarse;
+    // The first one is as long as there is history of it, or the hours before would thin it out.
+    return coarse.map((point) => ({ ...point, start: Math.max(point.start, since) }));
 }
 
-export function statisticIds(site: Site): string[] {
+function statisticIds(site: Site): string[] {
     const items = [...site.items, ...(site.removed ?? [])];
     return [...items.flatMap((item) => [item.cost_statistic, item.tax_statistic]), site.consumption_statistic];
 }
@@ -214,8 +294,7 @@ type ItemPrices = Record<string, [string, string, number, number][]>;
 
 /**
  * The rest of a period by the hours: each hour as that hour of the day went in the last days, and an item whose prices
- * are known ahead by its price and the consumption. Fixed fees are
- * left to the caller.
+ * are known ahead by its price and the consumption. Fixed fees are left to the caller.
  */
 function byHours(site: Site, rows: Statistics, prices: ItemPrices, now: number, to: number, zone: string | undefined): Ledger {
     const usual = (id: string) => {
@@ -275,6 +354,9 @@ async function itemPrices(hass: HomeAssistant, entryId: string): Promise<ItemPri
     }
 }
 
+/** The periods short enough for the known prices to tell much of their rest. */
+const PRICED: Period[] = ["hour", "day", "week"];
+
 /** The period `offset` periods from the one now is in, with what the options need of its history. */
 export async function loadView(
     hass: HomeAssistant,
@@ -285,6 +367,7 @@ export async function loadView(
     offset: number,
     now: number,
     wants: { chart: boolean; previous: boolean; line?: boolean },
+    known: PriceRows["known"] = [],
 ): Promise<View> {
     const zone = hass.config?.time_zone;
     const from = shift(period, periodStart(period, now, zone), offset, zone);
@@ -329,6 +412,7 @@ export async function loadView(
                 ledger: ledgerOf(site, rows, start, end),
                 future: start > now,
                 current: start <= now && now < end,
+                partial: start < since && since < end,
             };
             if (column.current) {
                 add(column.ledger, unwritten);
@@ -336,7 +420,18 @@ export async function loadView(
             view.columns.push(column);
         }
         if (wants.line) {
-            view.line = await line(hass, cache, site, period, from, to, now, rows, current ? unwritten.consumption : 0);
+            view.line = await line(hass, cache, site, period, from, to, now, rows, current ? unwritten.consumption : 0, since);
+        }
+    }
+
+    if (wants.chart && period === "hour" && site.meter) {
+        const entity = site.meter.entity;
+        const used = (await cache.read(hass, now, [entity], from, to, "5minute", ["change"]))[entity] ?? [];
+        view.columns = hourParts(site, view.ledger, used, known, from, to, now);
+        if (wants.line && view.columns) {
+            view.line = used
+                .filter((row) => row.start >= from && row.start < to)
+                .map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
         }
     }
 
@@ -351,6 +446,16 @@ export async function loadView(
         const bucket: Bucket = period === "hour" || period === "day" ? "hour" : "day";
         const previous = await read(previousFrom, from, bucket);
         view.previous = ledgerOf(site, previous, previousFrom, from);
+        if (current && period === "hour" && site.meter && view.columns) {
+            // The hour before by its own parts up to the same minute, as the statistics have it only whole.
+            const entity = site.meter.entity;
+            const used = (await cache.read(hass, now, [entity], previousFrom, from, "5minute", ["change"]))[entity] ?? [];
+            const parts = hourParts(site, view.previous, used, known, previousFrom, from, now);
+            view.previousSame = parts?.reduce(
+                (sum, slot) => add(sum, slot.ledger, Math.min(Math.max((cut - slot.start) / (slot.end - slot.start), 0), 1)),
+                emptyLedger(),
+            );
+        }
         if (splits && bucket === "hour") {
             view.previousSame = ledgerOf(site, previous, previousFrom, from, cut);
         } else if (splits) {
@@ -363,10 +468,14 @@ export async function loadView(
     // Whole days, so each hour of the day weighs the same in the rate.
     const today = periodStart("day", now, zone);
     const start = shift("day", today, -RATE_DAYS, zone);
-    const prices = splits && (period === "day" || period === "week") && start >= since ? await itemPrices(hass, entryId) : {};
+    const prices = current && PRICED.includes(period) && start >= since ? await itemPrices(hass, entryId) : {};
     const ahead = Object.keys(prices).length > 0;
-    if (splits && (period === "week" || period === "month" || ahead)) {
-        if (start >= since) {
+    if (current && (period === "hour" || period === "week" || period === "month" || ahead)) {
+        if (start >= since && period === "hour") {
+            // An hour's costs have no fees, as the shortest are charged by the day.
+            view.rest = byHours(site, await read(start, today, "hour"), prices, now, to, zone);
+            view.rated = true;
+        } else if (start >= since) {
             const days = ledgerOf(site, await read(start, today, "day"), start, today);
             const toStart = Math.round((to - shift("day", today, 1, zone)) / DAY_MS);
             view.rest = atRate(site, days, (to - now) / (today - start), toStart / RATE_DAYS);

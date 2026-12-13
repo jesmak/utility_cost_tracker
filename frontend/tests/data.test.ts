@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { StatisticsCache, loadView } from "../src/data";
+import { StatisticsCache, changesWithinHour, hourParts, loadView } from "../src/data";
 import type { HomeAssistant } from "../src/hass";
 import { periodStart, shift } from "../src/periods";
+import type { PriceRows } from "../src/prices";
 import type { Site } from "../src/types";
 
-import { site as exampleSite } from "./site";
+import { ledger, site as exampleSite } from "./site";
 
 const ZONE = "Europe/Helsinki";
 const HOUR = 3_600_000;
@@ -133,10 +134,64 @@ describe("the period shown", () => {
         expect(view.ledger.items.spot.amount).toBeCloseTo(((NOW - SINCE) / HOUR) * 0.1);
     });
 
-    it("an hour has no chart", async () => {
-        const view = await load(recorder(RATES).hass, "hour", -1);
+    it("an hour without its prices has no chart", async () => {
+        const metered = { ...site(), meter: { entity: "sensor.meter" } };
+        const view = await load(recorder({ ...RATES, "sensor.meter": 2 }).hass, "hour", -1, undefined, metered);
         expect(view.columns).toBeUndefined();
         expect(view.ledger.items.spot.amount).toBeCloseTo(0.1);
+    });
+});
+
+describe("an hour in its parts", () => {
+    const FROM = at("2026-11-25T12:00:00Z");
+    const MINUTE = 60_000;
+    const quarters = (energy: number[], slot = 15): PriceRows["known"] =>
+        energy.map((price, index) => [
+            new Date(FROM + index * slot * MINUTE).toISOString(),
+            new Date(FROM + (index + 1) * slot * MINUTE).toISOString(),
+            { energy: price, transfer: 5, total: price + 5 },
+        ]);
+    const used = (amounts: number[]) =>
+        amounts.map((change, index) => ({ start: FROM + index * 5 * MINUTE, end: FROM + (index + 1) * 5 * MINUTE, change }));
+    // 1, 2, 3 and 4 by the quarter.
+    const USED = used([1, 2, 3, 4].flatMap((amount) => [amount / 2, amount / 4, amount / 4]));
+    // The margin is 1 of the energy's price, so the spot price is 1, 3, 1 and 3.
+    const KNOWN = quarters([2, 4, 2, 4]);
+    const HOURLY = {
+        ...ledger({}),
+        items: { spot: { amount: 0.22, tax: 0 }, margin: { amount: 0.1, tax: 0 }, basic: { amount: 3, tax: 0 } },
+    };
+    const split = (rows = USED, known = KNOWN, now = NOW) =>
+        hourParts(exampleSite(), { ...HOURLY, consumption: 10 }, rows, known, FROM, FROM + HOUR, now);
+
+    it("has the spot price's cost by the price and the consumption, and the margin's by the consumption", () => {
+        const parts = split()!;
+        const amounts = (id: string) => parts.map((part) => part.ledger.items[id].amount);
+        // 1 × 1 + 2 × 3 + 3 × 1 + 4 × 3 = 22 hundredths.
+        expect(amounts("spot").map((amount) => Math.round(amount * 100))).toEqual([1, 6, 3, 12]);
+        expect(amounts("margin").map((amount) => Math.round(amount * 100))).toEqual([1, 2, 3, 4]);
+        expect(amounts("basic")).toEqual([3, 0, 0, 0]);
+        expect(parts.map((part) => part.ledger.consumption)).toEqual([1, 2, 3, 4]);
+    });
+
+    it("adds up to the hour when costs and income cancel out", () => {
+        const parts = split(used(Array(12).fill(1)), quarters([3, -1, 3, -1]))!;
+        expect(parts.reduce((sum, part) => sum + part.ledger.items.spot.amount, 0)).toBeCloseTo(0.22);
+        expect(Math.max(...parts.map((part) => Math.abs(part.ledger.items.spot.amount)))).toBeLessThan(0.1);
+    });
+
+    it("is none once its prices or the meter's minutes are gone, and has its frame at once when it starts", () => {
+        expect(split(USED, KNOWN.slice(1))).toBeUndefined();
+        expect(split([])).toBeUndefined();
+        const started = split([], KNOWN, FROM + MINUTE)!;
+        expect(started.map((part) => part.current)).toEqual([true, false, false, false]);
+        expect(started[0].ledger.items.spot.amount).toBeCloseTo(0.22);
+    });
+
+    it("is worth showing only where prices change within it", () => {
+        expect(changesWithinHour(KNOWN)).toBe(true);
+        expect(changesWithinHour(quarters([1, 2], 60))).toBe(false);
+        expect(changesWithinHour([])).toBe(false);
     });
 });
 
@@ -210,6 +265,13 @@ describe("the line of consumption", () => {
         expect(view.line).toHaveLength((15 * 60 + 40) / 5);
         expect(view.line![0].amount).toBeCloseTo(2 / 12);
         expect(view.line![0].end - view.line![0].start).toBe(HOUR / 12);
+    });
+
+    it("starts where the site's history does, not where the meter's does", async () => {
+        const since = at("2026-11-25T11:00:00Z");
+        const metered = { ...site(since), meter: { entity: METER } };
+        const view = await load(recorder({ ...RATES, [METER]: 2 }).hass, "day", 0, wants, metered);
+        expect(view.line![0].start).toBe(since);
     });
 
     it("is by the hour over a day the meter has no rows for", async () => {
@@ -423,8 +485,35 @@ describe("the rest of the period under way", () => {
         expect((await rest(at("2027-03-30T09:00:00Z"), "month")).items.spot.amount).toBeCloseTo(0.1 * 36);
     });
 
-    it("is none for an hour or an earlier period", async () => {
-        expect((await load(recorder(RATES).hass, "hour", 0)).rest).toBeUndefined();
+    it("of an hour goes by the hour's usual consumption and the prices of what is left of it", async () => {
+        // At 15:40 a third of the hour is left, of which the first five minutes at 1 a kWh and the rest at 4.
+        const { hass } = recorder(RATES);
+        const prices = {
+            spot: [
+                ["2026-11-25T13:30:00Z", "2026-11-25T13:45:00Z", 1, 0],
+                ["2026-11-25T13:45:00Z", "2026-11-25T14:00:00Z", 4, 1],
+            ],
+        };
+        const priced = {
+            ...hass,
+            callWS: async <T>(m: Record<string, unknown>) =>
+                (m.type === "utility_cost_tracker/item_prices" ? prices : await hass.callWS!(m)) as T,
+        };
+        const hour = await load(priced, "hour", 0);
+        expect(hour.rest!.consumption).toBeCloseTo(2 / 3);
+        expect(hour.rest!.items.spot.amount).toBeCloseTo(2 * (5 / 60 + (4 * 15) / 60));
+        expect(hour.rest!.items.spot.tax).toBeCloseTo(2 * (15 / 60));
+        expect(hour.rated).toBe(true);
+        // Without known prices, at what the hour usually costs.
+        expect((await load(hass, "hour", 0)).rest!.items.spot.amount).toBeCloseTo(0.1 / 3);
+        const young = Date.parse("2026-11-22T10:00:00Z");
+        const waiting = await load(recorder(RATES, young).hass, "hour", 0, { chart: false, previous: true }, site(young));
+        expect(waiting.rest).toBeUndefined();
+        expect(waiting.estimateFrom).toBeDefined();
+    });
+
+    it("is none for an earlier period", async () => {
+        expect((await load(recorder(RATES).hass, "hour", -1)).rest).toBeUndefined();
         expect((await load(recorder(RATES).hass, "month", -1)).rest).toBeUndefined();
     });
 });

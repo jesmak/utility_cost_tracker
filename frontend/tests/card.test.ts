@@ -119,11 +119,11 @@ afterEach(() => {
 describe("the card", () => {
     it("shows the month's bill with tax in the prices by default", async () => {
         const element = await card();
-        expect(text(element, ".name")).toBe("Example home");
+        expect(text(element, ".look-title")).toBe("Example home");
         expect(text(element, ".total")).toBe("€115.46");
-        expect(text(element, ".consumption")).toBe("500.0 kWh · average 19.83 c/kWh");
-        expect(text(element, ".price")).toBe("Price now 17.00 c/kWh");
-        expect(all(element, ".periods button").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
+        expect(text(element, ".facts")).toBe("500.0 kWh · avg. 19.83 c/kWh · incl. fixed fees €16.32");
+        expect(text(element, ".now")).toBe("now 17.00 c/kWh");
+        expect(all(element, ".segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
         expect(rows(element, ".element")).toEqual(["Energy €77.81", "Transfer €37.65"]);
         expect(all(element, ".item")).toHaveLength(5);
         expect(rows(element, ".sum")).toEqual(["Total €115.46", "of which tax €23.46"]);
@@ -148,53 +148,32 @@ describe("the card", () => {
     it("changes the period from the switch, and a fee is left out of a day", async () => {
         const asked: Asked[] = [];
         const element = await card({ tax: "none", show_chart: false, show_estimate: false }, hass(asked));
-        all(element, ".periods button")[0].click();
+        all(element, ".segment")[0].click();
         await settled(element);
         expect(text(element, ".total")).toBe("€3.00");
-        expect(text(element, ".label")).toContain("Today");
+        expect(text(element, ".period")).toContain("Today");
         expect(rows(element, ".item")).toEqual(["Spot price €2.00", "Margin €0.00", "Transfer €1.00"]);
         expect(asked.filter((message) => message.type === "utility_cost_tracker/site")).toHaveLength(2);
     });
 
     it("goes to earlier periods and back, and no further than now", async () => {
         const element = await card({ show_chart: false, show_estimate: false });
-        const [earlier, later] = all(element, ".earlier button") as HTMLButtonElement[];
+        const [earlier, later] = all(element, ".arrow") as HTMLButtonElement[];
         expect(later.disabled).toBe(true);
         earlier.click();
         await settled(element);
         // The stand-in recorder has no rows, so an earlier month is empty.
         expect(text(element, ".total")).toBe("€0.00");
-        expect((all(element, ".earlier button")[1] as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    it("is one row without the period switch and the earlier periods, with a share bar and a legend", async () => {
-        const element = await card({
-            show_periods: false,
-            show_earlier: false,
-            show_bill: false,
-            show_chart: false,
-            show_estimate: false,
-            show_share: true,
-            picked_items: ["spot"],
-        });
-        expect(all(element, ".header, .periods, .earlier, .bill")).toEqual([]);
-        expect(text(element, ".value")).toContain("€115.46");
-        expect(all(element, ".value > span")[0].title).toBe("incl. fixed fees €16.32");
-        expect(all(element, ".value small > span").map((part) => part.textContent)).toEqual(["avg. 19.83 c/kWh", "now 17.00 c/kWh"]);
-        expect(all(element, ".guess")).toEqual([]);
-        expect(all(element, ".share i")).toHaveLength(3);
-        expect(all(element, ".legend > span").map((entry) => entry.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-            "Energy €77.81",
-            "Spot price €74.05",
-            "Transfer €37.65",
-        ]);
+        expect((all(element, ".arrow")[1] as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("draws a bar for each part of the period, and tells by the total what fixed fees it holds", async () => {
         const element = await card({ show_estimate: false });
         expect(all(element, ".column").length).toBeGreaterThanOrEqual(28);
         expect(all(element, ".column.current")).toHaveLength(1);
-        expect(text(element, ".fees")).toBe("incl. fixed fees €16.32");
+        expect(text(element, ".fees")).toBe("· incl. fixed fees €16.32");
+        // A narrow card hides them, so the total's tooltip has them too.
+        expect(all(element, ".total")[0].title).toBe("incl. fixed fees €16.32");
     });
 
     it("says nothing of fixed fees for a period whose total holds none", async () => {
@@ -233,13 +212,13 @@ describe("the card", () => {
         };
         const element = await card({ show_estimate: false, show_chart: false, tax: "none", period: "month", lines: "picked" }, answers);
         // The month before, which is read from the statistics.
-        all(element, ".earlier button")[0].click();
+        all(element, ".arrow")[0].click();
         await settled(element);
         expect(rows(element, ".element")).toEqual(["Energy €0.00", "Removed items €5.00"]);
         expect(text(element, ".total")).toBe("€5.00");
     });
 
-    it("tells each share under the pointer on the share bar, and has no legend when that is switched off", async () => {
+    it("tells each share under the pointer on the share bar, and is lower with the legend switched off", async () => {
         const element = await card({ show_estimate: false, show_chart: false, show_bill: false, show_share: true, tax: "none" });
         expect(all(element, ".legend")).toHaveLength(1);
         const bar = all(element, ".share")[0];
@@ -257,94 +236,146 @@ describe("the card", () => {
         expect(bare.getGridOptions().min_rows).toBeLessThan(element.getGridOptions().min_rows as number);
     });
 
-    it("has the estimate beside the one-row head's total, with its own average, and a brief name for a month", async () => {
-        const element = await card({ show_periods: false, show_earlier: false, show_bill: false, show_chart: false }, monthBefore());
-        expect(text(element, ".guess")).toMatch(/^estimate €\d+ avg\. [\d.]+ c\/kWh$/);
-        expect(text(element, ".period .long")).toMatch(/^[A-Z][a-z]+ \d{4}$/);
-        expect(text(element, ".period .brief")).toMatch(/^\d{1,2}\/\d{4}$/);
-    });
-
-    it("has the estimate as a line under the total when held too low for its box, and counts its least height with the line", async () => {
-        const answers = monthBefore();
-        const held = async (rows: number) => {
-            const element = document.createElement("utility-cost-card") as UtilityCostCard;
-            element.setConfig({ type: "custom:utility-cost-card", site: "home", show_bill: false, grid_options: { rows } } as never);
-            element.layout = "grid";
-            element.hass = answers;
-            document.body.append(element);
-            await settled(element);
-            return element;
+    it("has the same box for the estimate whatever there is to compare with", async () => {
+        const young = (since: string): HomeAssistant => {
+            const answers = monthBefore();
+            return {
+                ...answers,
+                callWS: async <T>(message: Record<string, unknown>) =>
+                    (message.type === "utility_cost_tracker/site" ? { ...site(), since } : await answers.callWS!(message)) as T,
+            };
         };
-        const low = await held(6);
-        expect(low.getGridOptions().min_rows).toBe(6);
-        expect(all(low, ".estimate")).toHaveLength(0);
-        expect(text(low, ".estimate-line")).toMatch(/^Estimate for the whole period €/);
-        const high = await held(8);
-        expect(all(high, ".estimate")).toHaveLength(1);
-        expect(all(high, ".estimate-line")).toHaveLength(0);
-        // A card whose height follows its content has the box, where a month's rest is named by the days it is counted from.
-        const boxed = await card({ show_bill: false }, answers);
-        expect(all(boxed, ".estimate")).toHaveLength(1);
-        expect(text(boxed, ".estimate")).toContain("The rest by the last 14 days");
-    });
-
-    it("says when the estimate comes, in its box and as the line, while the history is too short for it", async () => {
-        const answers = monthBefore();
-        // Five days of history: the 14 whole days from midnight on 21 November end at midnight on 5 December.
-        const recent = { ...site(), since: "2026-11-20T10:00:00Z" };
-        const young: HomeAssistant = {
-            ...answers,
-            callWS: async <T>(message: Record<string, unknown>) =>
-                (message.type === "utility_cost_tracker/site" ? recent : await answers.callWS!(message)) as T,
+        const box = async (config: Record<string, unknown>, from: HomeAssistant) => {
+            const element = await card({ show_bill: false, ...config }, from);
+            expect(all(element, ".estimate .row")).toHaveLength(3);
+            expect(all(element, ".estimate .progress")).toHaveLength(1);
+            return { element, rows: rows(element, ".estimate .row") };
         };
-        expect(text(await card({ show_bill: false }, young), ".estimate")).toBe("The estimate shows from 12/5");
-        const finnish = { ...young, locale: { language: "fi" } };
-        expect(text(await card({ show_bill: false }, finnish), ".estimate")).toBe("Arvio näkyy 5.12. alkaen");
+        const whole = await box({}, monthBefore());
+        expect(whole.rows[0]).toMatch(/^Estimate for the whole month €[\d.]+$/);
+        expect(whole.rows[1]).toMatch(/^Last month by this time €[\d.]+ ▲/);
+        expect(whole.rows[2]).toMatch(/^The whole last month €30\.00$/);
+        // What it is counted from, and how far the total is on the way there.
+        expect(all(whole.element, ".estimate .row")[0].title).toContain("The rest by the last 14 days");
+        expect(all(whole.element, ".progress")[0].title).toMatch(/^\d+ % of the estimate used, 82 % of the period passed$/);
+
+        // Twenty days of history have the last 14, but not the month before.
+        const some = await box({}, young(new Date(Date.now() - 20 * 86_400_000).toISOString()));
+        expect(some.rows.slice(1)).toEqual(["Last month by this time –", "The whole last month –"]);
+        // Five days: the 14 whole days from midnight on 21 November end at midnight on 5 December.
+        expect((await box({}, young("2026-11-20T10:00:00Z"))).rows[0]).toBe("The estimate shows from 12/5 –");
+        const finnish = { ...young("2026-11-20T10:00:00Z"), locale: { language: "fi" } };
+        expect((await box({}, finnish)).rows[0]).toBe("Arvio näkyy 5.12. alkaen –");
         // A history from 10:00 today gives the day's at 10:00 tomorrow, which is told by the day after.
-        const today = { ...recent, since: "2026-11-25T08:00:00Z" };
-        const fresh: HomeAssistant = {
-            ...finnish,
-            callWS: async <T>(message: Record<string, unknown>) =>
-                (message.type === "utility_cost_tracker/site" ? today : await answers.callWS!(message)) as T,
+        expect((await box({ period: "day" }, young("2026-11-25T08:00:00Z"))).rows[0]).toBe("The estimate shows from 11/27 –");
+    });
+
+    it("compares an earlier period with the one before it", async () => {
+        // October, and 600 kWh at 120 in September, which has tax on it too, against 500 at 150.
+        const months: HomeAssistant = {
+            ...hass(),
+            callWS: async <T>(message: Record<string, unknown>) => {
+                if (message.type === "utility_cost_tracker/site") {
+                    return site() as T;
+                }
+                const start = Date.parse(message.start_time as string);
+                const september = start < Date.parse("2026-09-30T21:00:00Z");
+                const row = (change: number) => [{ start, end: start + 24 * 3_600_000, change, sum: change }];
+                return {
+                    "utility_cost_tracker:home_spot_cost": row(september ? 120 : 150),
+                    "utility_cost_tracker:home_consumption": row(september ? 600 : 500),
+                } as T;
+            },
         };
-        expect(text(await card({ show_bill: false, period: "day" }, fresh), ".estimate")).toBe("Arvio näkyy 27.11. alkaen");
-        const element = document.createElement("utility-cost-card") as UtilityCostCard;
-        element.setConfig({ type: "custom:utility-cost-card", site: "home", show_bill: false, grid_options: { rows: 6 } } as never);
-        element.layout = "grid";
-        element.hass = young;
-        document.body.append(element);
+        const element = await card({ show_bill: false, show_chart: false }, months);
+        all(element, ".arrow")[0].click();
         await settled(element);
-        expect(text(element, ".estimate-line")).toBe("The estimate shows from 12/5");
+        expect(rows(element, ".estimate .row")).toEqual([
+            "The month before €120.00 ▲ 25 %",
+            "Consumption then 600.0 kWh ▼ 17 %",
+            "Average price then 20.00 c/kWh ▲ 50 %",
+        ]);
+        // Both on one bar: this one fills it, and the mark is at the one before.
+        expect(all(element, ".progress i")[0].style.width).toBe("100%");
+        expect(all(element, ".progress u")[0].style.left).toBe("80%");
     });
 
-    it("has the estimate without the previous period's rows when the history has the last days but not that period whole", async () => {
-        const answers = monthBefore();
-        const recent = { ...site(), since: new Date(Date.now() - 20 * 86_400_000).toISOString() };
-        const young: HomeAssistant = {
-            ...answers,
-            callWS: async <T>(message: Record<string, unknown>) =>
-                (message.type === "utility_cost_tracker/site" ? recent : await answers.callWS!(message)) as T,
+    it("tells no percentage against a month that used nothing", async () => {
+        const months: HomeAssistant = {
+            ...hass(),
+            callWS: async <T>(message: Record<string, unknown>) => {
+                if (message.type === "utility_cost_tracker/site") {
+                    return { ...site(), since: "2026-08-01T00:00:00Z" } as T;
+                }
+                const start = Date.parse(message.start_time as string);
+                const change = start < Date.parse("2026-09-30T20:00:00Z") ? 0 : 500;
+                return { "utility_cost_tracker:home_consumption": [{ start, end: start + 24 * 3_600_000, change, sum: change }] } as T;
+            },
         };
-        const box = text(await card({ show_bill: false }, young), ".estimate");
-        expect(box).toContain("The rest by the last 14 days");
-        expect(box).not.toContain("The previous");
-        expect(text(await card({ show_bill: false }, answers), ".estimate")).toContain("The previous whole period");
+        const element = await card({ show_bill: false, show_chart: false }, months);
+        all(element, ".arrow")[0].click();
+        await settled(element);
+        expect(rows(element, ".estimate .row")[1]).toBe("Consumption then 0.00 kWh –");
+        // Nothing against nothing is no change.
+        expect(rows(element, ".estimate .row")[0]).toBe("The month before €0.00 ± 0 %");
     });
 
-    it("says a price once when the average paid and the price now read the same, and leaves a lone price now its unit", async () => {
-        // 59 and 20 with tax over 500 kWh is 19.83 c/kWh, which a site with one constant price also pays now.
-        const flat = hass([], () => ({ ...site(), prices: { ...site().prices, total: 19.829 } }));
-        const row = { show_periods: false, show_earlier: false, show_bill: false, show_chart: false, show_estimate: false };
-        const parts = (element: UtilityCostCard) => all(element, ".value small > span").map((part) => part.textContent?.trim());
-        expect(parts(await card(row, flat))).toEqual(["19.83 c/kWh"]);
-        expect(text(await card({ show_estimate: false, show_chart: false }, flat), ".consumption")).toBe("500.0 kWh");
-        expect(text(await card({ show_estimate: false, show_chart: false }, flat), ".price")).toBe("Price now 19.83 c/kWh");
-        // A price that varies keeps both, and the average stays in the full head too.
-        expect(parts(await card(row))).toEqual(["avg. 19.83 c/kWh", "now 17.00 c/kWh"]);
-        expect(text(await card({ show_estimate: false, show_chart: false }), ".consumption")).toContain("average 19.83 c/kWh");
-        const alone = await card({ ...row, show_consumption: false });
-        expect(parts(alone)).toEqual(["now 17.00 c/kWh"]);
-        expect(all(alone, ".now.alone")).toHaveLength(1);
+    it("has an icon for an electricity production site, unless it is given one", async () => {
+        const icon = async (config: Record<string, unknown>) => {
+            const element = await card(
+                config,
+                hass([], () => ({ ...site(), utility: "electricity_production" })),
+            );
+            return (element.shadowRoot!.querySelector(".look-disc ha-icon") as unknown as { icon?: string }).icon;
+        };
+        expect(await icon({})).toBe("mdi:solar-power");
+        expect(await icon({ icon: "mdi:home" })).toBe("mdi:home");
+    });
+
+    it("leaves out a day the history began in the middle of only when told to, and not while it is all there is", async () => {
+        const from = (since: string): HomeAssistant => {
+            const start = Date.parse(since);
+            return {
+                ...hass(),
+                callWS: async <T>(message: Record<string, unknown>) => {
+                    if (message.type === "utility_cost_tracker/site") {
+                        return { ...site(), since } as T;
+                    }
+                    const midnight = Date.parse("2026-11-19T22:00:00Z");
+                    const day = (number: number, change: number) => ({
+                        start: midnight + number * 86_400_000,
+                        end: midnight + (number + 1) * 86_400_000,
+                        change,
+                        sum: change,
+                    });
+                    const asked = Date.parse(message.start_time as string);
+                    const rows = [day(0, 6), day(1, 48)].filter((row) => row.end > start && row.start >= asked);
+                    return { "utility_cost_tracker:home_spot_cost": rows, "utility_cost_tracker:home_consumption": rows } as T;
+                },
+            };
+        };
+        // From 21.00 on the 20th, so 6 kWh in three hours is the same 2 kW as 48 in the next day.
+        const began = "2026-11-20T19:00:00Z";
+        const drawn = async (config: Record<string, unknown>, since = began) => {
+            const element = await card({ show_estimate: false, show_bill: false, show_legend: false, ...config }, from(since));
+            const points = element.shadowRoot!.querySelector(".usage-line polyline")?.getAttribute("points")?.split(" ") ?? [];
+            return { bars: all(element, ".column").flatMap((column, index) => (column.querySelector("i") ? [index + 1] : [])), points };
+        };
+        const whole = await drawn({});
+        expect(whole.bars).toEqual([20, 21]);
+        const [first, second] = whole.points.map((point) => point.split(",")[1]);
+        expect(first).toBe(second);
+        const cut = await drawn({ show_partial: false });
+        expect(cut.bars).toEqual([21]);
+        expect(cut.points[0]).toMatch(/^20\.5/);
+        // November is all the year has, and still under way.
+        const only = { ...site(), periods: { ...site().periods, year: { start: "", consumption: 54, items: {} } } };
+        const yearly = { ...from(began) };
+        const days = yearly.callWS!;
+        yearly.callWS = async <T>(message: Record<string, unknown>) =>
+            (message.type === "utility_cost_tracker/site" ? { ...only, since: began } : await days(message)) as T;
+        const year = await card({ period: "year", show_partial: false, show_bill: false }, yearly);
+        expect(all(year, ".column.current i").length).toBeGreaterThan(0);
     });
 
     it("gives a scale's numbers the decimals its step needs, however small the amounts", async () => {
@@ -362,11 +393,57 @@ describe("the card", () => {
 
     it("has the legend over the chart, and under the share bar without one", async () => {
         const over = await card({ show_bill: false, show_share: true });
-        expect(all(over, ".chart .legend.inside")).toHaveLength(1);
-        expect(all(over, ".legend")).toHaveLength(1);
+        expect(all(over, ".chart .look-legend")).toHaveLength(1);
+        expect(all(over, ".legend")).toHaveLength(0);
         const under = await card({ show_bill: false, show_share: true, show_chart: false });
-        expect(all(under, ".list.legend")).toHaveLength(1);
-        expect(all(under, ".legend.inside")).toHaveLength(0);
+        expect(all(under, ".list .legend > span")).toHaveLength(2);
+        expect(all(under, ".look-legend")).toHaveLength(0);
+    });
+
+    it("leaves the chart the rest of the room when a bill over its most fits after all", async () => {
+        const content = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
+        const list = async (height: number) => {
+            content.mockReturnValue(height);
+            const element = await card({ list_rows: 1 });
+            return all(element, ".bill")[0].style.height;
+        };
+        try {
+            const scrolling = parseFloat(await list(1000));
+            expect(scrolling).toBeGreaterThan(65);
+            expect(await list(65)).toBe("");
+        } finally {
+            content.mockRestore();
+        }
+    });
+
+    it("tightens the bill's lines when that is enough for it not to scroll", async () => {
+        const content = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
+        // The bill's spacing, by how many pixels it is over the room it gets.
+        const tight = async (over: number) => {
+            content.mockReturnValue(0);
+            const element = await card({ list_rows: 1, show_chart: false });
+            const lines = all(element, ".bill .lines")[0];
+            const count = lines.querySelectorAll(".element, .item, .sum").length;
+            content.mockReturnValue(1000);
+            element.requestUpdate();
+            await settled(element);
+            const room = parseFloat(all(element, ".bill")[0].style.height) % 64;
+            // A whole number of rows more leaves over as much, so the room is the same part of a row.
+            content.mockReturnValue(64 + room + over);
+            element.requestUpdate();
+            await settled(element);
+            return [count, parseFloat(lines.style.getPropertyValue("--tight") || "0")];
+        };
+        try {
+            expect((await tight(0))[1]).toBe(0);
+            const [count, given] = await tight(5);
+            expect(given * count).toBeGreaterThanOrEqual(5);
+            expect(given * count).toBeLessThan(6);
+            // More than 3 px a line scrolls, at the whole spacing.
+            expect((await tight(3 * count + 1))[1]).toBe(0);
+        } finally {
+            content.mockRestore();
+        }
     });
 
     it("leaves room for the legend over the line, on both scales", async () => {
@@ -374,6 +451,7 @@ describe("the card", () => {
             vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18),
             vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120),
             vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300),
+            vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300),
         ];
         try {
             const element = await card({ show_estimate: false, show_bill: false }, consumed(4.8));
@@ -428,7 +506,7 @@ describe("the card", () => {
             ["23", at("0.7500", "23")],
             ["30", at("0.9833", "30")],
         ]);
-        all(element, ".periods button")[0].click();
+        all(element, ".segment")[0].click();
         await settled(element);
         const day = all(element, ".axis span").map((label) => [label.textContent?.trim(), label.getAttribute("style")]);
         expect(day).toEqual([
@@ -454,21 +532,47 @@ describe("the card", () => {
 
         all(element, "button.column")[0].click();
         await settled(element);
-        expect(all(element, ".periods .on")[0].textContent).toContain("Day");
+        expect(all(element, ".segment.on")[0].textContent).toContain("Day");
         expect(all(element, ".column")).toHaveLength(24);
         // A day's hours open nothing, as the site doesn't follow hours.
         expect(all(element, "button.column")).toHaveLength(0);
     });
 
-    it("without the period switch stays on its period: the one-row head's period is plain text and the bars open nothing", async () => {
-        const element = await card({ show_periods: false, show_earlier: false, show_estimate: false });
-        expect(all(element, ".compact .period")).toHaveLength(1);
-        expect(all(element, ".compact button")).toHaveLength(0);
+    it("shows a bar's popup at a finger's first press, and opens the bar at the second", async () => {
+        const element = await card({ show_estimate: false });
+        const press = async (index: number) => {
+            const column = all(element, "button.column")[index];
+            column.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, composed: true }));
+            column.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "touch" }));
+            column.click();
+            await settled(element);
+        };
+        await press(0);
+        expect(text(element, ".tip b")).toBe("Sun, 11/1");
+        expect(text(element, ".tip em")).toBe("Press again to open");
+        expect(text(element, ".segment.on")).toBe("Month");
+        // Another bar moves the popup, and a touch elsewhere closes it.
+        await press(1);
+        expect(text(element, ".tip b")).toBe("Mon, 11/2");
+        document.body.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, composed: true }));
+        await settled(element);
+        expect(all(element, ".tip")).toHaveLength(0);
+        // Another card's chart is elsewhere too.
+        await press(1);
+        const other = await card({ show_estimate: false });
+        all(other, ".column")[0].dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, composed: true }));
+        await settled(element);
+        expect(all(element, ".tip")).toHaveLength(0);
+        await press(1);
+        await press(1);
+        expect(text(element, ".segment.on")).toBe("Day");
+        expect(text(element, ".period")).toContain("Mon, 11/2/2026");
+    });
+
+    it("opens nothing from the bars without the period switch, which is the way back", async () => {
+        const element = await card({ show_periods: false, show_estimate: false });
         expect(all(element, ".column").length).toBeGreaterThan(0);
         expect(all(element, "button.column")).toHaveLength(0);
-
-        const arrows = await card({ show_periods: false, show_estimate: false });
-        expect(all(arrows, "button.column")).toHaveLength(0);
     });
 
     it("draws the consumption as a line over the bars, up to the part under way, unless switched off", async () => {
@@ -555,8 +659,11 @@ describe("the card", () => {
             { period: "decade" },
             { tax: "some" },
             { lines: "few" },
-            { row_step: "third" },
+            { layout: "table" },
+            { chart_rows: 5 },
+            { rows: 3 },
             { height: -1 },
+            { list_rows: 0 },
             { cost_soft_max: 0 },
             { cost_soft_max: Infinity },
             { consumption_soft_max: "1" },
@@ -565,33 +672,143 @@ describe("the card", () => {
         }
     });
 
-    it("takes a whole section, and its least height follows its parts", async () => {
+    it("names the options that are gone, each with the README's upgrade section", () => {
+        const element = document.createElement("utility-cost-card") as UtilityCostCard;
+        const gone = { height_mode: "fixed", max_height: 400, row_step: "half", scroll_indicator: "fade" };
+        expect(() => element.setConfig({ type: "custom:utility-cost-card", ...gone } as never)).toThrow(/height_mode, .*upgrade section/);
+        for (const name of Object.keys(gone)) {
+            expect(() => element.setConfig({ type: "custom:utility-cost-card", ...gone } as never)).toThrow(name);
+        }
+    });
+
+    it("is as high whatever the period, and before the site has been read", async () => {
+        const height = (element: UtilityCostCard) => all(element, "ha-card")[0].style.height;
+        const unread = document.createElement("utility-cost-card") as UtilityCostCard;
+        unread.setConfig({ type: "custom:utility-cost-card", site: "home", show_bill: false } as never);
+        unread.hass = { ...hass(), callWS: () => new Promise(() => undefined) };
+        document.body.append(unread);
+        await settled(unread);
+        const element = await card({ show_bill: false });
+        const month = height(element);
+        expect(height(unread)).toBe(month);
+        all(element, ".segment")[0].click();
+        await settled(element);
+        expect(height(element)).toBe(month);
+        // On a sections view's whole rows.
+        expect((Number.parseInt(month) + 8) % 64).toBe(0);
+    });
+
+    it("takes a whole section, or half of one when compact without its chart", async () => {
         const whole = (await card()).getGridOptions();
-        const small = (
-            await card({ show_periods: false, show_earlier: false, show_bill: false, show_chart: false, show_estimate: false })
-        ).getGridOptions();
-        expect(whole).toMatchObject({ columns: 12, min_columns: 12, rows: "auto" });
-        expect(whole.min_rows as number).toBeGreaterThan(small.min_rows as number);
+        expect(whole).toMatchObject({ columns: 12, min_columns: 12 });
+        // Without rows of its own the cell fits the card.
+        expect(whole).not.toHaveProperty("rows");
+        const small = (await card({ layout: "compact", show_chart: false })).getGridOptions();
+        expect(small.min_columns).toBe(6);
+        expect(small.min_rows as number).toBeLessThan(whole.min_rows as number);
+        expect((await card({ layout: "compact" })).getGridOptions().min_columns).toBe(12);
+        expect((await card({ layout: "line" })).getGridOptions()).toMatchObject({ rows: 1, min_rows: 1, max_rows: 1 });
     });
 
-    it("fits in half a section only with the one-row head and neither a chart nor a bill", async () => {
-        const head = { show_periods: false, show_earlier: false };
-        const narrow = { ...head, show_chart: false, show_bill: false };
-        expect((await card(narrow)).getGridOptions().min_columns).toBe(6);
-        expect((await card({ ...narrow, show_chart: true })).getGridOptions().min_columns).toBe(12);
-        expect((await card({ ...narrow, show_bill: true })).getGridOptions().min_columns).toBe(12);
-        expect((await card({ ...narrow, show_earlier: true })).getGridOptions().min_columns).toBe(12);
+    it("has the total and the estimate in two lines when compact, and no controls", async () => {
+        const element = await card({ layout: "compact" }, monthBefore());
+        expect(text(element, ".look-header .total")).toBe("€115.46");
+        expect(text(element, ".look-sub")).toMatch(/^November 2026 · 500\.0 kWh · estimate €[\d.]+$/);
+        expect(all(element, ".segment, .arrow, .estimate, .bill, button.column")).toHaveLength(0);
+        expect(all(element, ".column")).toHaveLength(30);
     });
 
-    it("counts the head's two lines into its least height on fewer columns than a whole section", async () => {
-        // A fixed height lower than the card needs is raised to its least, which is 20 px more with the head on two lines.
-        const narrow = { show_periods: false, show_earlier: false, show_chart: false, show_bill: false, height_mode: "fixed", height: 1 };
-        const least = (element: UtilityCostCard) =>
-            Number.parseFloat(element.shadowRoot!.querySelector<HTMLElement>("ha-card")!.style.height);
-        const whole = least(await card(narrow));
-        expect(least(await card({ ...narrow, grid_options: { columns: 6 } }))).toBe(whole + 20);
-        expect(least(await card({ ...narrow, layout_options: { grid_columns: 2 } }))).toBe(whole + 20);
-        expect(least(await card({ ...narrow, grid_options: { columns: "full" } }))).toBe(whole);
+    it("is a line that opens the whole card, with what the line has read", async () => {
+        const element = await card({ layout: "line", period: "day", title: "Electricity" }, hass());
+        expect(text(element, ".look-line-main")).toBe("€3.77");
+        expect(text(element, ".look-line")).toContain("today");
+        const dialog = element.shadowRoot!.querySelector("dialog")!;
+        dialog.showModal = () => dialog.setAttribute("open", "");
+        all(element, ".look-line")[0].click();
+        const inner = dialog.querySelector("utility-cost-card")!;
+        await inner.updateComplete;
+        expect(text(inner, ".total")).toBe("€3.77");
+        expect(all(inner, ".segment")).toHaveLength(2);
+        expect(text(inner, ".look-title")).toBe("Electricity");
+    });
+
+    it("shows the site's name as its title unless it has one, and none for a space", async () => {
+        expect(text(await card({ title: "Electricity" }), ".look-title")).toBe("Electricity");
+        expect(text(await card({ title: " " }), ".look-title")).toBe("");
+    });
+
+    it("opens the site's own sensors from the figures, and nothing for one that is disabled", async () => {
+        const entity = (key: string, device: string) => ({
+            entity_id: `sensor.${device}_${key}`,
+            platform: "utility_cost_tracker",
+            translation_key: key,
+            device_id: device,
+        });
+        const from = {
+            ...hass([], () => ({ ...site(), meter: { entity: "sensor.meter" } })),
+            entities: Object.fromEntries(
+                [entity("site_total_month", "other"), entity("site_total_month", "mine")].map((one) => [one.entity_id, one]),
+            ),
+            devices: { other: { config_entries: ["cabin"] }, mine: { config_entries: ["home"] } },
+        } as unknown as HomeAssistant;
+        const element = await card({}, from);
+        const opened: string[] = [];
+        element.addEventListener("hass-action", (event) => opened.push((event as CustomEvent).detail.config.entity));
+        all(element, ".tap").forEach((figure) => figure.click());
+        await settled(element);
+        expect(opened).toEqual(["sensor.mine_site_total_month", "sensor.meter"]);
+        expect(all(await card({ tap_action: { action: "none" } }, from), ".tap")).toHaveLength(0);
+    });
+});
+
+/** A site whose prices change by the quarter, at 15:40 with the meter's rows up to 15:35. */
+function quarterly(slot = 15, kept = true): HomeAssistant {
+    const minute = 60_000;
+    const start = Date.parse("2026-11-25T12:00:00Z");
+    const known = Array.from({ length: (6 * 60) / slot }, (_, index) => {
+        const at = (minutes: number) => new Date(start + (index * slot + minutes) * minute).toISOString();
+        return [at(0), at(slot), { energy: 10 + index, transfer: 5, total: 15 + index }];
+    });
+    return {
+        ...hass(),
+        callWS: async <T>(message: Record<string, unknown>) => {
+            if (message.type === "utility_cost_tracker/site") {
+                const whole = site();
+                const hour = { start: "", consumption: 0.7, items: { spot: { amount: 0.07, tax: 0 } } };
+                return { ...whole, meter: { entity: "sensor.meter" }, periods: { hour, ...whole.periods } } as T;
+            }
+            if (message.type === "utility_cost_tracker/prices") {
+                return { known, ahead: [], predicted: [] } as T;
+            }
+            const from = Date.parse(message.start_time as string);
+            const rows = Array.from({ length: 12 }, (_, index) => ({
+                start: from + index * 5 * minute,
+                end: from + (index + 1) * 5 * minute,
+                change: 0.1,
+            })).filter((row) => row.end < Date.now());
+            return (message.period === "5minute" && kept ? { "sensor.meter": rows } : {}) as T;
+        },
+    };
+}
+
+describe("an hour", () => {
+    it("is offered only where prices change within it, and drawn by their slots", async () => {
+        const element = await card({ period: "hour", show_estimate: false }, quarterly());
+        expect(all(element, ".segment").map((button) => button.textContent?.trim())).toEqual(["Hour", "Day", "Month"]);
+        expect(all(element, ".column")).toHaveLength(4);
+        expect(all(element, "button.column")).toHaveLength(0);
+        expect(element.shadowRoot!.querySelector(".usage-line polyline")!.getAttribute("points")!.split(" ")).toHaveLength(7);
+        const hourly = await card({ period: "hour", show_estimate: false }, quarterly(60));
+        expect(all(hourly, ".segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
+        expect(text(hourly, ".segment.on")).toBe("Month");
+    });
+
+    it("keeps its total and the chart's place when its parts are no longer kept", async () => {
+        const element = await card({ period: "hour", show_estimate: false }, quarterly(15, false));
+        all(element, ".arrow")[0].click();
+        await settled(element);
+        expect(text(element, ".empty")).toBe("There is no finer history of this hour");
+        expect(all(element, ".column")).toHaveLength(0);
     });
 });
 
@@ -626,9 +843,9 @@ describe("income", () => {
         expect(text(element, ".total")).toBe("€103.46");
         expect(text(element, ".sides")).toBe("costs €115.46 · income €12.00");
         expect(rows(element, ".element")).toEqual(["Energy €77.81", "Transfer €37.65", "Sold energy -€12.00"]);
-        expect(text(element, ".price")).toBe("Price now 17.00 c/kWh");
+        expect(text(element, ".now")).toBe("now 17.00 c/kWh");
         // Left out of the average paid, which stays the costs' own.
-        expect(text(element, ".consumption")).toBe("500.0 kWh · average 19.83 c/kWh");
+        expect(text(element, ".facts")).toContain("500.0 kWh · avg. 19.83 c/kWh");
     });
 
     it("counts up first when income is the positive side, and the costs are subtracted", async () => {
@@ -647,8 +864,8 @@ describe("income", () => {
             hass([], () => selling("electricity_production")),
         );
         expect(rows(element, ".element")[0]).toBe("Sold energy €12.00");
-        expect(text(element, ".price")).toBe("Selling price now 4.00 c/kWh");
-        expect(text(element, ".consumption")).toBe("sold 500.0 kWh · average 2.40 c/kWh");
+        expect(text(element, ".now")).toBe("selling now 4.00 c/kWh");
+        expect(text(element, ".facts")).toContain("sold 500.0 kWh · avg. 2.40 c/kWh");
     });
 
     it("has a second share bar under the first, and the bars stacked both ways from zero with a mark at their net", async () => {
@@ -712,5 +929,32 @@ describe("the editor", () => {
         expect(changed({ site: "home", colors: { energy: "", transfer: undefined } })).not.toHaveProperty("colors");
         // Another site's elements have other ids.
         expect(changed({ site: "cabin", colors: { energy: "teal" } })).not.toHaveProperty("colors");
+    });
+
+    it("keeps the ticks as the card's own options, only those that differ from the defaults", async () => {
+        const { form, changed } = await editor({ show_estimate: false });
+        const data = (form as unknown as { data: { shown: string[] } }).data;
+        expect(data.shown).not.toContain("show_estimate");
+        const shown = [...data.shown.filter((part) => part !== "show_bill"), "show_estimate"];
+        const saved = changed({ ...data, shown });
+        expect(saved).toMatchObject({ show_bill: false });
+        for (const name of ["shown", "show_estimate", "show_chart", "chart_rows", "layout"]) {
+            expect(saved).not.toHaveProperty(name);
+        }
+    });
+
+    it("offers the line only what it shows, and leaves the rest of the settings as they are", async () => {
+        const { form, changed } = await editor({ layout: "line", show_bill: false, chart_rows: 4 });
+        const names = form.schema.map((entry) => entry.name);
+        expect(names).not.toContain("chart_rows");
+        expect(names).not.toContain("colors");
+        const data = (form as unknown as { data: { shown: string[] } }).data;
+        expect(data.shown).toEqual(["show_consumption", "show_estimate"]);
+        expect(changed({ ...data, shown: ["show_consumption"] })).toMatchObject({
+            layout: "line",
+            show_bill: false,
+            show_estimate: false,
+            chart_rows: 4,
+        });
     });
 });

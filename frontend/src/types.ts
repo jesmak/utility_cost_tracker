@@ -1,7 +1,29 @@
-import type { ScrollIndicatorConfig } from "./fade";
-import type { LovelaceCardConfig } from "./hass";
+import type { ActionConfig, LovelaceCardConfig } from "./hass";
+import type { SizeConfig } from "./list-size";
 import type { Period } from "./periods";
-import type { RowStepConfig } from "./rows";
+
+/** What a tap, a hold and a double tap on a figure do, each for the figure's own sensor. */
+export interface ActionsConfig {
+    tap_action?: ActionConfig;
+    hold_action?: ActionConfig;
+    double_tap_action?: ActionConfig;
+}
+
+/** What both cards have. */
+export interface SiteCardConfig extends LovelaceCardConfig, SizeConfig, ActionsConfig {
+    /** The site's config entry. */
+    site?: string;
+    layout?: string;
+    /** The site's name when left out. A title of spaces is none. */
+    title?: string | null;
+    /** The utility's icon when left out. */
+    icon?: string;
+    /** The chart's height in a sections view's rows, its axis included. */
+    chart_rows?: number | null;
+}
+
+export type CostLayout = "full" | "compact" | "line";
+export const COST_LAYOUTS: CostLayout[] = ["full", "compact", "line"];
 
 /** How tax is shown: in every price, on a row of its own under prices before tax, or left out altogether. */
 export type TaxMode = "included" | "separate" | "none";
@@ -15,7 +37,7 @@ export const POSITIVES: Positive[] = ["costs", "income"];
 export type Lines = "all" | "picked" | "none";
 export const LINES: Lines[] = ["all", "picked", "none"];
 
-/** The card's parts, each switched on or off. All are on unless set to false, except the share bar. */
+/** The card's parts, each switched on or off. All are on unless set to false. */
 export const PARTS_SHOWN = {
     show_price: true,
     show_periods: true,
@@ -24,16 +46,36 @@ export const PARTS_SHOWN = {
     show_estimate: true,
     show_chart: true,
     show_usage: true,
-    show_share: false,
+    show_partial: true,
+    show_share: true,
     show_bill: true,
     show_legend: true,
 } as const;
 export type Part = keyof typeof PARTS_SHOWN;
 
-export interface UtilityCostCardConfig extends LovelaceCardConfig, RowStepConfig, ScrollIndicatorConfig, Partial<Record<Part, boolean>> {
-    /** The site's config entry. */
-    site?: string;
-    title?: string;
+/**
+ * The parts each layout has, in the order the card shows them. The consumption's line and the incomplete periods are
+ * settings of the chart's.
+ */
+export const LAYOUT_PARTS: Record<CostLayout, Part[]> = {
+    full: [
+        "show_price",
+        "show_periods",
+        "show_earlier",
+        "show_consumption",
+        "show_estimate",
+        "show_share",
+        "show_chart",
+        "show_bill",
+        "show_legend",
+    ],
+    compact: ["show_consumption", "show_estimate", "show_share", "show_chart", "show_legend"],
+    line: ["show_consumption", "show_estimate"],
+};
+
+export interface UtilityCostCardConfig extends SiteCardConfig, Partial<Record<Part, boolean>> {
+    /** The whole card, a head of two lines with a chart, or one row that opens the whole card. */
+    layout?: CostLayout;
     /** The period shown first. The month when left out, or the site's longest when it doesn't follow months. */
     period?: Period;
     tax?: TaxMode;
@@ -55,7 +97,10 @@ export interface UtilityCostCardConfig extends LovelaceCardConfig, RowStepConfig
 export const SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"] as const;
 
 export function shows(config: UtilityCostCardConfig | undefined, part: Part): boolean {
-    return config?.[part] ?? PARTS_SHOWN[part];
+    const offered = LAYOUT_PARTS[config?.layout ?? "full"];
+    // What a layout has no place for isn't shown, whatever is set, so switching back finds it as it was.
+    const placed = part === "show_usage" || part === "show_partial" ? offered.includes("show_chart") : offered.includes(part);
+    return placed && (config?.[part] ?? PARTS_SHOWN[part]);
 }
 
 /** An amount before tax and the tax counted on it. */
@@ -69,11 +114,11 @@ export interface SiteElement {
     name: string;
     /** The tax rate in percent. */
     tax: number;
-    /** What the site is paid, such as energy sold to the grid. Missing from integrations before income. */
+    /** What the site is paid, such as energy sold to the grid. */
     income?: boolean;
 }
 
-export interface RemovedItem {
+interface RemovedItem {
     id: string;
     name: string;
     cost_statistic: string;

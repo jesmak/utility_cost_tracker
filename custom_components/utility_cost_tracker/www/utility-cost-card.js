@@ -1,4 +1,4 @@
-/*! utility-cost-card 1.2.0 | MIT License */
+/*! utility-cost-card 2.0.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -597,18 +597,26 @@ function r5(r6) {
 }
 
 // src/const.ts
-var CARD_VERSION = "1.2.0";
+var CARD_VERSION = "2.0.0";
 var DOMAIN = "utility_cost_tracker";
-var DEFAULT_SCROLL_INDICATOR = "both";
 var REFRESH_MS = 6e4;
+var PRICES_MS = 5 * 6e4;
 var STATISTICS_DELAY_MS = 9e4;
 var RATE_DAYS = 14;
 var ICONS = {
   electricity: "mdi:lightning-bolt",
+  electricity_production: "mdi:solar-power",
   water: "mdi:water",
   gas: "mdi:fire",
   district_heating: "mdi:radiator",
   other: "mdi:cash"
+};
+var PERIOD_ICONS = {
+  hour: "mdi:clock-outline",
+  day: "mdi:calendar-today",
+  week: "mdi:calendar-week",
+  month: "mdi:calendar-month",
+  year: "mdi:calendar-blank"
 };
 var ELEMENT_COLOR_NAMES = ["primary", "purple", "success", "warning"];
 var FALLBACKS = ["#03a9f4", "#926bc7", "#43a047", "#ffa600"];
@@ -719,9 +727,9 @@ function emptyLedger() {
 function add(ledger, more, factor = 1) {
   var _a;
   for (const [id, amount] of Object.entries(more.items)) {
-    const sum = (_a = ledger.items)[id] ?? (_a[id] = { amount: 0, tax: 0 });
-    sum.amount += amount.amount * factor;
-    sum.tax += amount.tax * factor;
+    const sum2 = (_a = ledger.items)[id] ?? (_a[id] = { amount: 0, tax: 0 });
+    sum2.amount += amount.amount * factor;
+    sum2.tax += amount.tax * factor;
   }
   ledger.consumption += more.consumption * factor;
   return ledger;
@@ -853,7 +861,7 @@ function sells(site) {
   return site.utility === "electricity_production";
 }
 function averagePrice(site, bill, consumption) {
-  const metered = bill.elements.filter((element) => element.element.id !== REMOVED && Boolean(element.element.income) === sells(site)).flatMap((element) => element.items).filter((item) => item.item.kind !== "fixed_fee" && item.item.kind !== "removed").reduce((sum, item) => sum + Math.abs(item.value), 0);
+  const metered = bill.elements.filter((element) => element.element.id !== REMOVED && Boolean(element.element.income) === sells(site)).flatMap((element) => element.items).filter((item) => item.item.kind !== "fixed_fee" && item.item.kind !== "removed").reduce((sum2, item) => sum2 + Math.abs(item.value), 0);
   return consumption > 0 ? metered / consumption * site.price_scale : void 0;
 }
 
@@ -900,22 +908,22 @@ var StatisticsCache = class {
   }
 };
 function ledgerOf(site, statistics, from, to, cut = Infinity) {
-  const sum = (id) => {
-    let total = 0;
+  const sum2 = (id) => {
+    let total2 = 0;
     for (const row of statistics[id] ?? []) {
       if (row.start < from || row.start >= to || row.start >= cut) {
         continue;
       }
       const share = row.end > cut ? (cut - row.start) / (row.end - row.start) : 1;
-      total += (row.change ?? 0) * share;
+      total2 += (row.change ?? 0) * share;
     }
-    return total;
+    return total2;
   };
   const ledger = emptyLedger();
   for (const item of [...site.items, ...site.removed ?? []]) {
-    ledger.items[item.id] = { amount: sum(item.cost_statistic), tax: sum(item.tax_statistic) };
+    ledger.items[item.id] = { amount: sum2(item.cost_statistic), tax: sum2(item.tax_statistic) };
   }
-  ledger.consumption = sum(site.consumption_statistic);
+  ledger.consumption = sum2(site.consumption_statistic);
   return ledger;
 }
 function running(site, rows, before) {
@@ -928,11 +936,61 @@ function running(site, rows, before) {
   ledger.consumption = site.consumed - last(site.consumption_statistic);
   return ledger;
 }
-async function line(hass, cache, site, period, from, to, now, rows, unwritten) {
+function changesWithinHour(known) {
+  const last = known.at(-1);
+  return last !== void 0 && Date.parse(last[1]) - Date.parse(last[0]) < HOUR_MS2;
+}
+function hourParts(site, ledger, used, known, from, to, now) {
+  const slots = known.map(([start, end, prices]) => ({ start: Date.parse(start), end: Date.parse(end), prices })).filter((slot) => slot.start >= from && slot.end <= to);
+  const rows = used.filter((row) => row.start >= from && row.start < to);
+  const current = from <= now && now < to;
+  if (slots[0]?.start !== from || slots.at(-1).end !== to || !rows.length && !current) {
+    return void 0;
+  }
+  const amounts = slots.map(
+    (slot) => rows.filter((row) => row.start >= slot.start && row.start < slot.end).reduce((sum2, row) => sum2 + Math.max(row.change ?? 0, 0), 0)
+  );
+  const consumed = amounts.reduce((sum2, amount) => sum2 + amount, 0);
+  const even = amounts.map((amount, index) => consumed > 0 ? amount / consumed : index ? 0 : 1);
+  const shares = (item) => {
+    if (item.kind === "fixed_fee") {
+      return even.map((_2, index) => index ? 0 : 1);
+    }
+    if (item.kind !== "sensor" || !(ledger.consumption > 0)) {
+      return even;
+    }
+    const steady = site.items.filter((other) => other.element === item.element && other.kind === "constant").map((other) => ledger.items[other.id] ?? { amount: 0, tax: 0 }).reduce((sum2, amount) => sum2 + amount.amount + amount.tax, 0);
+    const constant = steady / ledger.consumption * site.price_scale;
+    const weights = slots.map((slot, index) => amounts[index] * ((slot.prices[item.element] ?? 0) - constant));
+    const whole = weights.reduce((sum2, weight) => sum2 + weight, 0);
+    const size = weights.reduce((sum2, weight) => sum2 + Math.abs(weight), 0);
+    return Math.abs(whole) > 0.05 * size ? weights.map((weight) => weight / whole) : even;
+  };
+  const divided = [
+    ...site.items.map((item) => ({ id: item.id, shares: shares(item) })),
+    ...(site.removed ?? []).map((item) => ({ id: item.id, shares: even }))
+  ];
+  return slots.map((slot, index) => ({
+    start: slot.start,
+    end: slot.end,
+    ledger: {
+      items: Object.fromEntries(
+        divided.map(({ id, shares: parts }) => {
+          const amount = ledger.items[id] ?? { amount: 0, tax: 0 };
+          return [id, { amount: amount.amount * parts[index], tax: amount.tax * parts[index] }];
+        })
+      ),
+      consumption: ledger.consumption * even[index]
+    },
+    future: slot.start > now,
+    current: slot.start <= now && now < slot.end
+  }));
+}
+async function line(hass, cache, site, period, from, to, now, rows, unwritten, since) {
   const points = (found) => (found ?? []).filter((row) => row.start >= from && row.start < to).map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
   if (period === "day" && site.meter) {
     const read2 = await cache.read(hass, now, [site.meter.entity], from, to, "5minute", ["change"]);
-    const fine = points(read2[site.meter.entity]);
+    const fine = points(read2[site.meter.entity]).filter((point) => point.start >= since);
     if (fine.length) {
       return fine;
     }
@@ -947,7 +1005,7 @@ async function line(hass, cache, site, period, from, to, now, rows, unwritten) {
       coarse.push({ start, end: now, amount: unwritten });
     }
   }
-  return coarse;
+  return coarse.map((point) => ({ ...point, start: Math.max(point.start, since) }));
 }
 function statisticIds(site) {
   const items = [...site.items, ...site.removed ?? []];
@@ -961,19 +1019,19 @@ function byHours(site, rows, prices, now, to, zone) {
     }
     return hours;
   };
-  const stretches = [];
+  const stretches2 = [];
   for (let start = now; start < to; ) {
     const end = Math.min(periodStart("hour", start, zone) + HOUR_MS2, to);
-    stretches.push({ start, end, hour: hourOf(start, zone), share: (end - start) / HOUR_MS2 });
+    stretches2.push({ start, end, hour: hourOf(start, zone), share: (end - start) / HOUR_MS2 });
     start = end;
   }
-  const sum = (id) => {
+  const sum2 = (id) => {
     const hours = usual(id);
-    return (known) => stretches.reduce((total, { start, end, hour, share }) => total + hours[hour] * (share - known(start, end)), 0);
+    return (known) => stretches2.reduce((total2, { start, end, hour, share }) => total2 + hours[hour] * (share - known(start, end)), 0);
   };
   const consumed = usual(site.consumption_statistic);
   const rest = emptyLedger();
-  rest.consumption = sum(site.consumption_statistic)(() => 0);
+  rest.consumption = sum2(site.consumption_statistic)(() => 0);
   for (const item of [...site.items, ...site.removed ?? []]) {
     if ("kind" in item && item.kind === "fixed_fee") {
       continue;
@@ -985,14 +1043,14 @@ function byHours(site, rows, prices, now, to, zone) {
       tax
     }));
     const overlap = (slot, start, end) => Math.max(Math.min(slot.end, end) - Math.max(slot.start, start), 0) / HOUR_MS2;
-    const known = (start, end) => slots.reduce((total, slot) => total + overlap(slot, start, end), 0);
-    const priced = (of) => stretches.reduce(
-      (total, { start, end, hour }) => total + consumed[hour] * slots.reduce((cost, slot) => cost + slot[of] * overlap(slot, start, end), 0),
+    const known = (start, end) => slots.reduce((total2, slot) => total2 + overlap(slot, start, end), 0);
+    const priced = (of) => stretches2.reduce(
+      (total2, { start, end, hour }) => total2 + consumed[hour] * slots.reduce((cost, slot) => cost + slot[of] * overlap(slot, start, end), 0),
       0
     );
     rest.items[item.id] = {
-      amount: sum(item.cost_statistic)(known) + priced("amount"),
-      tax: sum(item.tax_statistic)(known) + priced("tax")
+      amount: sum2(item.cost_statistic)(known) + priced("amount"),
+      tax: sum2(item.tax_statistic)(known) + priced("tax")
     };
   }
   return rest;
@@ -1004,7 +1062,8 @@ async function itemPrices(hass, entryId) {
     return {};
   }
 }
-async function loadView(hass, cache, site, entryId, period, offset, now, wants) {
+var PRICED = ["hour", "day", "week"];
+async function loadView(hass, cache, site, entryId, period, offset, now, wants, known = []) {
   const zone = hass.config?.time_zone;
   const from = shift(period, periodStart(period, now, zone), offset, zone);
   const to = shift(period, from, 1, zone);
@@ -1041,7 +1100,8 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
         end,
         ledger: ledgerOf(site, rows, start2, end),
         future: start2 > now,
-        current: start2 <= now && now < end
+        current: start2 <= now && now < end,
+        partial: start2 < since && since < end
       };
       if (column.current) {
         add(column.ledger, unwritten);
@@ -1049,7 +1109,15 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
       view.columns.push(column);
     }
     if (wants.line) {
-      view.line = await line(hass, cache, site, period, from, to, now, rows, current ? unwritten.consumption : 0);
+      view.line = await line(hass, cache, site, period, from, to, now, rows, current ? unwritten.consumption : 0, since);
+    }
+  }
+  if (wants.chart && period === "hour" && site.meter) {
+    const entity = site.meter.entity;
+    const used = (await cache.read(hass, now, [entity], from, to, "5minute", ["change"]))[entity] ?? [];
+    view.columns = hourParts(site, view.ledger, used, known, from, to, now);
+    if (wants.line && view.columns) {
+      view.line = used.filter((row) => row.start >= from && row.start < to).map((row) => ({ start: row.start, end: Math.min(row.end, now), amount: row.change ?? 0 }));
     }
   }
   if (!wants.previous) {
@@ -1062,6 +1130,15 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
     const bucket = period === "hour" || period === "day" ? "hour" : "day";
     const previous = await read2(previousFrom, from, bucket);
     view.previous = ledgerOf(site, previous, previousFrom, from);
+    if (current && period === "hour" && site.meter && view.columns) {
+      const entity = site.meter.entity;
+      const used = (await cache.read(hass, now, [entity], previousFrom, from, "5minute", ["change"]))[entity] ?? [];
+      const parts = hourParts(site, view.previous, used, known, previousFrom, from, now);
+      view.previousSame = parts?.reduce(
+        (sum2, slot) => add(sum2, slot.ledger, Math.min(Math.max((cut - slot.start) / (slot.end - slot.start), 0), 1)),
+        emptyLedger()
+      );
+    }
     if (splits && bucket === "hour") {
       view.previousSame = ledgerOf(site, previous, previousFrom, from, cut);
     } else if (splits) {
@@ -1072,10 +1149,13 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
   }
   const today = periodStart("day", now, zone);
   const start = shift("day", today, -RATE_DAYS, zone);
-  const prices = splits && (period === "day" || period === "week") && start >= since ? await itemPrices(hass, entryId) : {};
+  const prices = current && PRICED.includes(period) && start >= since ? await itemPrices(hass, entryId) : {};
   const ahead = Object.keys(prices).length > 0;
-  if (splits && (period === "week" || period === "month" || ahead)) {
-    if (start >= since) {
+  if (current && (period === "hour" || period === "week" || period === "month" || ahead)) {
+    if (start >= since && period === "hour") {
+      view.rest = byHours(site, await read2(start, today, "hour"), prices, now, to, zone);
+      view.rated = true;
+    } else if (start >= since) {
       const days = ledgerOf(site, await read2(start, today, "day"), start, today);
       const toStart = Math.round((to - shift("day", today, 1, zone)) / DAY_MS);
       view.rest = atRate(site, days, (to - now) / (today - start), toStart / RATE_DAYS);
@@ -1102,37 +1182,996 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants) 
   return view;
 }
 
-// src/fade.ts
-var SCROLL_INDICATORS = ["both", "fade", "scrollbar"];
-function validScrollIndicator(config) {
-  return config.scroll_indicator === void 0 || config.scroll_indicator === null || SCROLL_INDICATORS.includes(config.scroll_indicator);
+// src/editor-parts.ts
+function helperOf(text, name) {
+  const key = `editor.${name}_helper`;
+  const helper = text(key);
+  return helper === key ? void 0 : helper;
 }
-function scrollIndicator(config, fallback) {
-  return config.scroll_indicator ?? fallback;
+function dropdown(name, values, text) {
+  return {
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`editor.${name}_${value}`) })) } }
+  };
 }
-function scrollIndicatorSchema(text) {
-  return [
-    {
-      name: "scroll_indicator",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: SCROLL_INDICATORS.map((value) => ({ value, label: text(`editor.scroll_indicator_${value}`) }))
-        }
-      }
+function layoutField(layouts, text) {
+  return dropdown("layout", layouts, text);
+}
+function listRowsField(held) {
+  return held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, step: 1, mode: "box" } } }];
+}
+function interactionsSection() {
+  return {
+    type: "expandable",
+    name: "interactions",
+    flatten: true,
+    schema: [
+      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
+      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
+      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
+    ]
+  };
+}
+function shownField(offered, label) {
+  return {
+    name: "shown",
+    selector: { select: { multiple: true, mode: "list", options: offered.map((value) => ({ value, label: label(value) })) } }
+  };
+}
+var TYPING_MS = 350;
+function typedOnly(after, before, texts) {
+  const a3 = after ?? {};
+  const b3 = before ?? {};
+  const changed = [.../* @__PURE__ */ new Set([...Object.keys(a3), ...Object.keys(b3)])].filter((key) => JSON.stringify(a3[key]) !== JSON.stringify(b3[key]));
+  return changed.length > 0 && changed.every((key) => texts.includes(key));
+}
+var Typing = class {
+  constructor(host, send) {
+    this.send = send;
+    host.addEventListener("focusout", () => {
+      if (this.pending !== void 0) this.now();
+    });
+  }
+  /** A change made: a typed one waits, any other goes now. */
+  changed(typed) {
+    window.clearTimeout(this.pending);
+    if (typed) this.pending = window.setTimeout(() => this.now(), TYPING_MS);
+    else this.now();
+  }
+  now() {
+    window.clearTimeout(this.pending);
+    this.pending = void 0;
+    this.send();
+  }
+};
+
+// src/list-size.ts
+var ROW_PX = 56;
+var ROW_GAP_PX = 8;
+var DEFAULT_LIST_ROWS = 4;
+var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step", "scroll_indicator"];
+function removedOptions(config) {
+  return REMOVED_OPTIONS.filter((name) => name in config);
+}
+function rowsHeight(rows) {
+  return rows * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX;
+}
+function rowsOf(height) {
+  return Math.max(1, Math.ceil((height + ROW_GAP_PX) / (ROW_PX + ROW_GAP_PX)));
+}
+function validRows(config, minRows) {
+  const rows = config.rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= minRows;
+}
+function validHeight(config, minRows) {
+  const height = config.height;
+  return height === void 0 || height === null || typeof height === "number" && height >= rowsHeight(minRows);
+}
+function validListRows(config) {
+  const rows = config.list_rows;
+  return rows === void 0 || rows === null || Number.isInteger(rows) && rows >= 1;
+}
+function layoutRows(config) {
+  return config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
+}
+function wholeRows(height) {
+  return rowsHeight(rowsOf(height));
+}
+function listHeight(config) {
+  return (config.list_rows ?? DEFAULT_LIST_ROWS) * (ROW_PX + ROW_GAP_PX);
+}
+function ownHeight(config) {
+  if (typeof config.rows === "number") {
+    return rowsHeight(config.rows);
+  }
+  return typeof config.height === "number" ? config.height : void 0;
+}
+function gridRows(config) {
+  const height = ownHeight(config);
+  return height === void 0 ? void 0 : rowsOf(height);
+}
+function heightStyle(config, layout) {
+  if (layout === "grid" && typeof layoutRows(config) === "number") {
+    return "height: 100%";
+  }
+  const height = ownHeight(config);
+  return height === void 0 ? "" : `height: ${height}px`;
+}
+function filledHeights(rest, list, most) {
+  const content = rest + Math.min(list, most);
+  const card = wholeRows(content - 0.01);
+  return list > most ? { card, list: most + card - content } : { card };
+}
+
+// src/localize/languages/en.json
+var en_default = {
+  common: {
+    name: "Utility cost",
+    description: "A site's costs from the Utility cost tracker integration",
+    invalid_configuration: "Invalid configuration.",
+    invalid_period: "Invalid period. It must be hour, day, week, month or year.",
+    invalid_tax: "Invalid tax. It must be included, separate or none.",
+    invalid_lines: "Invalid lines. It must be all, picked or none.",
+    invalid_soft_max: "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
+    no_site: "Choose a site in the card's settings",
+    not_found: "The site wasn't found. It may have been removed, or it isn't loaded.",
+    unavailable: "The site's costs are not available right now",
+    price_name: "Utility price",
+    price_description: "A site's prices by the hour from the Utility cost tracker integration, with what is predicted of them",
+    invalid_hours: "Invalid hours. hours_past and hours_future must be zero or positive numbers.",
+    invalid_color_by: "Invalid color_by. It must be elements or thresholds.",
+    invalid_thresholds: "Invalid thresholds. It must be a list, each with a value and a color.",
+    no_prices: "The site has no known prices right now",
+    invalid_scope: "Invalid scope. It must be all or changing.",
+    invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number.",
+    invalid_price_soft_max: "Invalid price_soft_max. It must be a positive number.",
+    invalid_prediction_start: "Invalid prediction_start. It must be known_end, now or chart_end.",
+    removed_options: "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
+    invalid_option: "Unknown value in {options}",
+    invalid_size: "Invalid height. rows must be a whole number of at least {options}, height at least as many pixels, and list_rows a positive whole number.",
+    invalid_stretch: "Invalid stretch_minutes. The README lists the lengths it can have."
+  },
+  periods: {
+    hour: "Hour",
+    day: "Day",
+    week: "Week",
+    month: "Month",
+    year: "Year"
+  },
+  estimate: {
+    hour: "Estimate for the whole hour",
+    day: "Estimate for the whole day",
+    week: "Estimate for the whole week",
+    month: "Estimate for the whole month",
+    year: "Estimate for the whole year"
+  },
+  same: {
+    hour: "Last hour by this point",
+    day: "Yesterday by this time",
+    week: "Last week by this time",
+    month: "Last month by this time",
+    year: "Last year by this time"
+  },
+  whole: {
+    hour: "The whole last hour",
+    day: "The whole of yesterday",
+    week: "The whole last week",
+    month: "The whole last month",
+    year: "The whole last year"
+  },
+  previous: {
+    hour: "The hour before",
+    day: "The day before",
+    week: "The week before",
+    month: "The month before",
+    year: "The year before"
+  },
+  card: {
+    sold: "sold",
+    sold_total: "Sold",
+    costs: "costs {amount}",
+    income: "income {amount}",
+    now: "now {price}",
+    today: "Today",
+    yesterday: "Yesterday",
+    week: "Week {number}",
+    earlier: "Earlier period",
+    later: "Later period",
+    average_short: "avg. {price}",
+    estimate_from: "The estimate shows from {date}",
+    estimate_short: "estimate {amount}",
+    rest: "The rest as in the previous period",
+    rest_rate: "The rest by the last {days} days",
+    no_change: "\xB1 0 %",
+    includes_fees: "incl. fixed fees {amount}",
+    before_tax: "Before tax",
+    tax: "Tax",
+    tax_rate: "Tax {rate} %",
+    total: "Total",
+    removed: "Removed items",
+    used: "Consumption",
+    total_before_tax: "Total before tax",
+    of_which_tax: "of which tax",
+    share: "Shares of the total",
+    chart: "Cost over the period",
+    cheapest: "Cheapest {length}",
+    mean: "Average",
+    dearest: "Most expensive {length}",
+    miss: "off by {price} on average",
+    predicted: "Predicted",
+    predicted_legend: "prediction",
+    difference: "Difference",
+    prediction: "Prediction",
+    price_chart: "Prices",
+    prediction_chart: "Predicted prices",
+    prices_ended: "Known prices ended on {time}",
+    sale: "selling now {price}",
+    progress: "{spent} % of the estimate used, {elapsed} % of the period passed",
+    no_parts: "There is no finer history of this hour",
+    average_price: "Average price",
+    open_again: "Press again to open",
+    whole_price: "Total price",
+    median: "Median",
+    until: "until {time}",
+    length: "Length to look for",
+    shorter: "Shorter",
+    longer: "Longer",
+    hours: "{number} h",
+    minutes: "{number} min",
+    no_prediction: "No prediction right now",
+    previous_used: "Consumption then",
+    previous_sold: "Sold then",
+    previous_price: "Average price then"
+  },
+  editor: {
+    site: "Site",
+    title: "Title",
+    title_helper: "Left empty, the title shown is the site's name. If a space is set as its content, the title is hidden.",
+    period: "Period shown first",
+    period_helper: "The month when left empty, or the site's longest period when it doesn't follow months",
+    show_price: "Price now",
+    show_periods: "Period switch",
+    show_earlier: "Earlier periods",
+    show_consumption: "Consumption and average price",
+    show_estimate: "Estimate and the previous period",
+    show_chart: "Chart",
+    show_usage: "Consumption as a line in the chart",
+    show_share: "Share bar",
+    show_bill: "Bill",
+    show_legend: "Legend, when the bill is off",
+    tax: "Tax",
+    tax_included: "In the prices",
+    tax_separate: "On a row of its own",
+    tax_none: "Left out",
+    positive: "Shown as positive",
+    positive_helper: "The other side is subtracted from the total and drawn under zero in the chart",
+    positive_costs: "Costs",
+    positive_income: "Income",
+    consumption_soft_max: "Consumption scale at least",
+    consumption_soft_max_helper: "Per hour, in kW for energy in kWh. Higher use grows the scale.",
+    cost_soft_max: "Cost scale at least",
+    cost_soft_max_helper: "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a month long 730 times. Higher costs grow the scale.",
+    lines: "The bill's lines",
+    lines_all: "All",
+    lines_picked: "Only the picked ones",
+    lines_none: "None",
+    hidden_elements: "Hidden elements",
+    hidden_elements_helper: "A hidden element is left out of the total, the chart and the estimate too",
+    picked_items: "Picked lines",
+    picked_items_helper: "A picked line gets a colour of its own in the legend, the bars and the share bar",
+    colors: "Element colours",
+    show_current: "Current price",
+    show_split: "Current price by element",
+    show_match: "How the prediction matched",
+    show_prediction: "Prediction chart",
+    show_price_legend: "Legend",
+    hours_past: "Hours past",
+    hours_future: "Hours ahead",
+    hours_future_helper: "The cheapest and most expensive time, the average and the median are from these hours too",
+    color_by: "Bar colours",
+    color_by_elements: "By element",
+    color_by_thresholds: "By price",
+    thresholds: "Price thresholds",
+    thresholds_helper: "A bar takes the colour of the highest threshold its price reaches",
+    threshold_value: "Price from",
+    threshold_color: "Colour",
+    split_thresholds: "Split by element",
+    split_thresholds_helper: "The elements are shades of the threshold's colour",
+    show_toggle: "Switch between the total and the changing price",
+    scope: "Show first",
+    scope_helper: "Without the switch, it is what the card always shows",
+    scope_all: "Total",
+    scope_changing: "Changing price only",
+    threshold_element: "Price the thresholds apply to",
+    threshold_element_helper: "Leave it empty to use the total",
+    grey_others: "Other elements in grey",
+    grey_others_helper: "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
+    prediction_days: "Days of prediction at most",
+    prediction_days_helper: "Leave it empty to show the whole prediction",
+    price_soft_max: "Price scale at least",
+    price_soft_max_helper: "Keeps low prices low in the charts. Higher prices grow the scale.",
+    prediction_start: "Prediction starts",
+    prediction_start_known_end: "From the end of known prices",
+    prediction_start_now: "From the current time",
+    prediction_start_chart_end: "From the end of the price chart",
+    show_known_prices: "Show the known prices in the prediction chart",
+    show_known_prices_helper: "Otherwise what was predicted of them is shown",
+    layout: "Layout",
+    layout_full: "Full",
+    layout_compact: "Compact",
+    layout_line: "Line",
+    icon: "Icon",
+    shown: "Details shown",
+    chart_rows: "Height of the chart, in rows",
+    chart_rows_helper: "Rows mean the rows of a sections view",
+    prediction_rows: "Height of the prediction chart, in rows",
+    list_rows: "Greatest height of the bill, in rows",
+    list_rows_helper: "Rows mean the rows of a sections view. A bill longer than this scrolls.",
+    show_stepper: "Choice of the length to look for",
+    show_cheapest: "Cheapest time",
+    show_mean: "Average",
+    show_median: "Median",
+    show_dearest: "Most expensive time",
+    stretch_minutes: "Length of the cheapest and most expensive time",
+    stretch_minutes_helper: "The length shown first, when it can be changed in the card",
+    interactions: "Interactions",
+    tap_action: "Tap",
+    hold_action: "Hold",
+    double_tap_action: "Double tap",
+    show_partial: "Incomplete periods at the chart's start",
+    show_partial_helper: "When this is off, the card leaves out the incomplete periods that form when the integration is first taken into use"
+  }
+};
+
+// src/localize/languages/fi.json
+var fi_default = {
+  common: {
+    name: "K\xE4ytt\xF6kulut",
+    description: "Kohteen kulut Utility cost tracker -integraatiosta",
+    invalid_configuration: "Virheellinen m\xE4\xE4ritys.",
+    invalid_period: "Virheellinen period. Sen on oltava hour, day, week, month tai year.",
+    invalid_tax: "Virheellinen tax. Sen on oltava included, separate tai none.",
+    invalid_lines: "Virheellinen lines. Sen on oltava all, picked tai none.",
+    invalid_soft_max: "Virheellinen asteikon v\xE4himm\xE4iskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
+    no_site: "Valitse kohde kortin asetuksista",
+    not_found: "Kohdetta ei l\xF6ytynyt. Se on ehk\xE4 poistettu, tai sit\xE4 ei ole ladattu.",
+    unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla",
+    price_name: "K\xE4ytt\xF6hinnat",
+    price_description: "Kohteen hinnat tunneittain Utility cost tracker -integraatiosta ja niiden ennuste",
+    invalid_hours: "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
+    invalid_color_by: "Virheellinen color_by. Sen on oltava elements tai thresholds.",
+    invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
+    no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
+    invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
+    invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
+    invalid_price_soft_max: "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
+    invalid_prediction_start: "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end.",
+    removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
+    invalid_option: "Tuntematon arvo asetuksessa {options}",
+    invalid_size: "Virheellinen korkeus. Arvon rows on oltava kokonaisluku ja v\xE4hint\xE4\xE4n {options}, arvon height v\xE4hint\xE4\xE4n yht\xE4 monta rivi\xE4 pikselein\xE4 ja arvon list_rows positiivinen kokonaisluku.",
+    invalid_stretch: "Virheellinen stretch_minutes. Mahdolliset pituudet ovat README:ss\xE4."
+  },
+  periods: {
+    hour: "Tunti",
+    day: "P\xE4iv\xE4",
+    week: "Viikko",
+    month: "Kuukausi",
+    year: "Vuosi"
+  },
+  estimate: {
+    hour: "Arvio koko tunnille",
+    day: "Arvio koko p\xE4iv\xE4lle",
+    week: "Arvio koko viikolle",
+    month: "Arvio koko kuukaudelle",
+    year: "Arvio koko vuodelle"
+  },
+  same: {
+    hour: "Edellinen tunti samaan aikaan",
+    day: "Eilen samaan aikaan",
+    week: "Viime viikolla samaan aikaan",
+    month: "Viime kuussa samaan aikaan",
+    year: "Viime vuonna samaan aikaan"
+  },
+  whole: {
+    hour: "Edellinen tunti",
+    day: "Eilen koko p\xE4iv\xE4",
+    week: "Viime viikko",
+    month: "Viime kuukausi",
+    year: "Viime vuosi"
+  },
+  previous: {
+    hour: "Edellinen tunti",
+    day: "Edellinen p\xE4iv\xE4",
+    week: "Edellinen viikko",
+    month: "Edellinen kuukausi",
+    year: "Edellinen vuosi"
+  },
+  card: {
+    sold: "myyty",
+    sold_total: "Myyty",
+    costs: "kulut {amount}",
+    income: "tulot {amount}",
+    now: "nyt {price}",
+    today: "T\xE4n\xE4\xE4n",
+    yesterday: "Eilen",
+    week: "Viikko {number}",
+    earlier: "Aiempi jakso",
+    later: "My\xF6hempi jakso",
+    average_short: "ka. {price}",
+    estimate_from: "Arvio n\xE4kyy {date} alkaen",
+    estimate_short: "arvio {amount}",
+    rest: "Loppu kuten edellisess\xE4 jaksossa",
+    rest_rate: "Loppuosa viimeisen {days} p\xE4iv\xE4n perusteella",
+    no_change: "\xB1 0 %",
+    includes_fees: "sis. kiinte\xE4t maksut {amount}",
+    before_tax: "Veroton",
+    tax: "Vero",
+    tax_rate: "Vero {rate} %",
+    total: "Yhteens\xE4",
+    removed: "Poistetut rivit",
+    used: "Kulutus",
+    total_before_tax: "Yhteens\xE4, veroton",
+    of_which_tax: "josta veroa",
+    share: "Osuudet summasta",
+    chart: "Kulut jakson aikana",
+    cheapest: "Halvin {length}",
+    mean: "Keskiarvo",
+    dearest: "Kallein {length}",
+    miss: "poikennut keskim\xE4\xE4rin {price}",
+    predicted: "Ennustettu",
+    predicted_legend: "ennuste",
+    difference: "Ero",
+    prediction: "Ennuste",
+    price_chart: "Hinnat",
+    prediction_chart: "Ennustetut hinnat",
+    prices_ended: "Tiedossa olevat hinnat loppuivat {time}",
+    sale: "myynti nyt {price}",
+    progress: "Arviosta k\xE4ytetty {spent} %, jaksosta kulunut {elapsed} %",
+    no_parts: "T\xE4st\xE4 tunnista ei ole tarkempaa historiaa",
+    average_price: "Keskihinta",
+    open_again: "Avaa painamalla uudelleen",
+    whole_price: "Kokonaishinta",
+    median: "Mediaani",
+    until: "{time} asti",
+    length: "Etsitt\xE4v\xE4n jakson pituus",
+    shorter: "Lyhyempi",
+    longer: "Pidempi",
+    hours: "{number} h",
+    minutes: "{number} min",
+    no_prediction: "Ennustetta ei ole juuri nyt",
+    previous_used: "Edellisen kulutus",
+    previous_sold: "Edellisen myynti",
+    previous_price: "Edellisen keskihinta"
+  },
+  editor: {
+    site: "Kohde",
+    title: "Otsikko",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n kohteen nimi. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
+    period: "Ensin n\xE4ytett\xE4v\xE4 jakso",
+    period_helper: "Tyhj\xE4n\xE4 kuukausi, tai kohteen pisin jakso, jos se ei seuraa kuukausia",
+    show_price: "Hinta nyt",
+    show_periods: "Jakson valinta",
+    show_earlier: "Aiemmat jaksot",
+    show_consumption: "Kulutus ja keskihinta",
+    show_estimate: "Arvio ja edellinen jakso",
+    show_chart: "Kaavio",
+    show_usage: "Kulutus viivana kaaviossa",
+    show_share: "Osuuspalkki",
+    show_bill: "Lasku",
+    show_legend: "Selite, kun lasku ei ole n\xE4kyviss\xE4",
+    tax: "Verot",
+    tax_included: "Hinnoissa",
+    tax_separate: "Omalla rivill\xE4\xE4n",
+    tax_none: "Ei veroja",
+    positive: "Positiivisena n\xE4ytet\xE4\xE4n",
+    positive_helper: "Toinen puoli v\xE4hennet\xE4\xE4n summasta ja piirret\xE4\xE4n kaavioon nollan alle",
+    positive_costs: "Kulut",
+    positive_income: "Tulot",
+    consumption_soft_max: "Kulutuksen asteikko v\xE4hint\xE4\xE4n",
+    consumption_soft_max_helper: "Tunnissa, kWh-energialle kW. Suurempi kulutus kasvattaa asteikkoa.",
+    cost_soft_max: "Kustannusten asteikko v\xE4hint\xE4\xE4n",
+    cost_soft_max_helper: "Tunnissa. Tunnin pylv\xE4s saa t\xE4m\xE4n sellaisenaan, vuorokauden pylv\xE4s 24-kertaisena ja kuukauden pylv\xE4s 730-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
+    lines: "Laskun rivit",
+    lines_all: "Kaikki",
+    lines_picked: "Vain eritellyt",
+    lines_none: "Ei rivej\xE4",
+    hidden_elements: "Piilotetut osat",
+    hidden_elements_helper: "Piilotettu osa j\xE4\xE4 pois my\xF6s summasta, kaaviosta ja arviosta",
+    picked_items: "Eritellyt rivit",
+    picked_items_helper: "Eritelty rivi saa oman v\xE4rins\xE4 selitteeseen, pylv\xE4isiin ja osuuspalkkiin",
+    colors: "Osien v\xE4rit",
+    show_current: "Hinta nyt",
+    show_split: "Hinta nyt osien mukaan",
+    show_match: "Ennusteen osuvuus",
+    show_prediction: "Ennustekaavio",
+    show_price_legend: "Selite",
+    hours_past: "Tunteja taaksep\xE4in",
+    hours_future: "Tunteja eteenp\xE4in",
+    hours_future_helper: "My\xF6s halvin ja kallein jakso, keskiarvo ja mediaani lasketaan n\xE4ist\xE4 tunneista",
+    color_by: "Pylv\xE4iden v\xE4rit",
+    color_by_elements: "Osien mukaan",
+    color_by_thresholds: "Hinnan mukaan",
+    thresholds: "Hintarajat",
+    thresholds_helper: "Pylv\xE4s saa korkeimman hintansa saavuttaman rajan v\xE4rin",
+    threshold_value: "Hinta v\xE4hint\xE4\xE4n",
+    threshold_color: "V\xE4ri",
+    split_thresholds: "Jaa osiin",
+    split_thresholds_helper: "Osat ovat rajan v\xE4rin s\xE4vyj\xE4",
+    show_toggle: "Valinta kokonaishinnan ja muuttuvan hinnan v\xE4lill\xE4",
+    scope: "Ensin n\xE4ytett\xE4v\xE4 hinta",
+    scope_helper: "Ilman valintaa kortti n\xE4ytt\xE4\xE4 aina t\xE4m\xE4n",
+    scope_all: "Kokonaishinta",
+    scope_changing: "Vain muuttuva hinta",
+    threshold_element: "Hinta, jota rajat koskevat",
+    threshold_element_helper: "Tyhj\xE4n\xE4 rajat koskevat kokonaishintaa",
+    grey_others: "Muut osat harmaina",
+    grey_others_helper: "Vain osa, jota rajat koskevat, saa rajan v\xE4rin. Kokonaishinnalla se on muuttuva hinta.",
+    prediction_days: "Ennustetta enint\xE4\xE4n (p\xE4iv\xE4\xE4)",
+    prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste",
+    price_soft_max: "Hinnan asteikko v\xE4hint\xE4\xE4n",
+    price_soft_max_helper: "Pit\xE4\xE4 halvat hinnat matalina kaavioissa. Kalliimmat hinnat kasvattavat asteikkoa.",
+    prediction_start: "Ennusteen alku",
+    prediction_start_known_end: "Tiedossa olevien hintojen lopusta",
+    prediction_start_now: "Nykyhetkest\xE4",
+    prediction_start_chart_end: "Hintakaavion lopusta",
+    show_known_prices: "N\xE4yt\xE4 tiedossa olevat hinnat ennustekaaviossa",
+    show_known_prices_helper: "Muuten niiden kohdalla n\xE4ytet\xE4\xE4n, mit\xE4 niist\xE4 ennustettiin",
+    layout: "Asettelu",
+    layout_full: "T\xE4ysi",
+    layout_compact: "Tiivis",
+    layout_line: "Rivi",
+    icon: "Kuvake",
+    shown: "N\xE4ytett\xE4v\xE4t tiedot",
+    chart_rows: "Kaavion korkeus rivein\xE4",
+    chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
+    prediction_rows: "Ennustekaavion korkeus rivein\xE4",
+    list_rows: "Laskun suurin korkeus rivein\xE4",
+    list_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4. T\xE4t\xE4 pidempi lasku vierii.",
+    show_stepper: "Etsitt\xE4v\xE4n jakson pituuden valinta",
+    show_cheapest: "Halvin jakso",
+    show_mean: "Keskiarvo",
+    show_median: "Mediaani",
+    show_dearest: "Kallein jakso",
+    stretch_minutes: "Halvimman ja kalleimman jakson pituus",
+    stretch_minutes_helper: "Ensin n\xE4ytett\xE4v\xE4 pituus, jos sit\xE4 voi vaihtaa kortissa",
+    interactions: "Toiminnot",
+    tap_action: "Napautus",
+    hold_action: "Pitk\xE4 painallus",
+    double_tap_action: "Kaksoisnapautus",
+    show_partial: "Vajaat jaksot kaavion alussa",
+    show_partial_helper: "Jos asetus on pois p\xE4\xE4lt\xE4, kortilla ei n\xE4ytet\xE4 vajaita jaksoja, joita muodostuu, kun integraatio otetaan ensimm\xE4isen kerran k\xE4ytt\xF6\xF6n"
+  }
+};
+
+// src/localize/localize.ts
+var FILES = { "./languages/en.json": en_default, "./languages/fi.json": fi_default };
+var LANGUAGES = Object.fromEntries(
+  Object.entries(FILES).map(([path, table]) => [path.replace(/^.*\/|\.json$/g, "").toLowerCase(), table])
+);
+var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
+function translate(language, key) {
+  for (const code of languageCodes(language)) {
+    const text = read(LANGUAGES[code], key);
+    if (text !== void 0) {
+      return text;
     }
+  }
+  return read(LANGUAGES.en, key) ?? key;
+}
+function languageCodes(language) {
+  const tag = (language ?? "en").trim().toLowerCase().replace(/_/g, "-");
+  const base = tag.split("-")[0];
+  return tag === base ? [base] : [tag, base];
+}
+function read(table, key) {
+  let value = table;
+  for (const part of key.split(".")) {
+    if (value === null || typeof value !== "object") {
+      return void 0;
+    }
+    value = value[part];
+  }
+  return typeof value === "string" ? value : void 0;
+}
+function browserLanguage() {
+  return document.documentElement.lang || navigator.language || "en";
+}
+
+// src/site-editor.ts
+function siteFields() {
+  return [
+    { name: "title", selector: { text: {} } },
+    { name: "icon", selector: { icon: {} } },
+    { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } }
   ];
 }
-function scrollIndicatorData(config, fallback) {
-  return { ...config, scroll_indicator: scrollIndicator(config, fallback) };
+function numberField(name, min, max, step = 1, unit) {
+  return { name, selector: { number: { min, ...max === void 0 ? {} : { max }, step, mode: "box", unit_of_measurement: unit } } };
 }
-function tidyScrollIndicator(config, fallback) {
-  const tidied = { ...config };
-  if (scrollIndicator(tidied, fallback) === fallback) {
-    delete tidied.scroll_indicator;
+function colorFields(site, elements, text) {
+  return {
+    // Not flattened, so the colours are an object by the elements' ids.
+    name: "colors",
+    type: "expandable",
+    title: text("editor.colors"),
+    schema: elements.map((element) => ({
+      name: element.id,
+      label: element.name,
+      selector: {
+        ui_color: {
+          default_color: element.income ? INCOME_COLOR_NAME : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length]
+        }
+      }
+    }))
+  };
+}
+function partsFromTicks(config, offered) {
+  const ticked = config.shown;
+  delete config.shown;
+  if (ticked) {
+    offered.forEach((part) => config[part] = ticked.includes(part));
   }
-  return tidied;
 }
+function tidy(config, defaults) {
+  const colors = Object.entries(config.colors ?? {}).filter(
+    ([, color]) => color && color !== "default"
+  );
+  config.colors = colors.length ? Object.fromEntries(colors) : void 0;
+  for (const [key, value] of Object.entries(config)) {
+    const empty = value === void 0 || value === null || value === "" || Array.isArray(value) && !value.length;
+    if (empty || defaults[key] === value) {
+      delete config[key];
+    }
+  }
+}
+var SiteEditor = class extends i4 {
+  constructor() {
+    super(...arguments);
+    this.config = {};
+    this.typing = new Typing(this, () => this.send());
+  }
+  setConfig(config) {
+    this.config = { ...config };
+  }
+  willUpdate(changed) {
+    if (changed.has("config") || changed.has("hass")) {
+      this.readSite();
+    }
+  }
+  render() {
+    if (!this.hass) {
+      return A;
+    }
+    const text = (key) => this.text(key);
+    return b2`
+            <ha-form
+                .hass=${this.hass}
+                .data=${this.data()}
+                .schema=${this.schema(text)}
+                .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
+                .computeHelper=${(entry) => helperOf(text, entry.name)}
+                @value-changed=${this.valueChanged}
+            ></ha-form>
+        `;
+  }
+  readSite() {
+    const entry = this.config.site;
+    if (!this.hass?.callWS || entry === this.asked) {
+      return;
+    }
+    this.asked = entry;
+    this.site = void 0;
+    if (!entry) {
+      return;
+    }
+    this.hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }).then((site) => {
+      if (this.asked === entry) {
+        this.site = site;
+      }
+    }).catch(() => {
+    });
+  }
+  valueChanged(event) {
+    event.stopPropagation();
+    const config = this.configFrom({ ...event.detail.value });
+    const typed = typedOnly(config, this.config, this.typed);
+    this.config = config;
+    this.typing.changed(typed);
+  }
+  send() {
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
+  }
+  text(key) {
+    return translate(this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage(), key);
+  }
+};
+__decorateClass([
+  n4({ attribute: false })
+], SiteEditor.prototype, "hass", 2);
+__decorateClass([
+  r5()
+], SiteEditor.prototype, "config", 2);
+__decorateClass([
+  r5()
+], SiteEditor.prototype, "site", 2);
+
+// src/price-types.ts
+var PRICE_LAYOUTS = ["full", "line"];
+var PRICE_PARTS = [
+  "show_toggle",
+  "show_current",
+  "show_split",
+  "show_chart",
+  "show_match",
+  "show_stepper",
+  "show_cheapest",
+  "show_mean",
+  "show_median",
+  "show_dearest",
+  "show_prediction",
+  "show_price_legend"
+];
+var TILES = ["cheapest", "mean", "median", "dearest"];
+function tilesOf(config) {
+  return TILES.filter((tile) => showsPart(config, `show_${tile}`));
+}
+var COLOR_BY = ["elements", "thresholds"];
+var SCOPES = ["all", "changing"];
+var PREDICTION_STARTS = ["known_end", "now", "chart_end"];
+var DEFAULT_HOURS_PAST = 6;
+var DEFAULT_HOURS_FUTURE = 24;
+var DEFAULT_STRETCH = 60;
+function showsCharts(config) {
+  return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+}
+function predictionStart(config) {
+  const start = config.prediction_start ?? "chart_end";
+  return start === "chart_end" && !showsPart(config, "show_chart") ? "known_end" : start;
+}
+function splitsBars(config) {
+  return config?.color_by !== "thresholds" || Boolean(config.split_thresholds);
+}
+function showsSplit(config) {
+  return showsPart(config, "show_split") && (!showsCharts(config) || splitsBars(config));
+}
+function showsPart(config, part) {
+  return config?.[part] ?? part !== "show_median";
+}
+
+// src/types.ts
+var COST_LAYOUTS = ["full", "compact", "line"];
+var TAX_MODES = ["included", "separate", "none"];
+var POSITIVES = ["costs", "income"];
+var LINES = ["all", "picked", "none"];
+var PARTS_SHOWN = {
+  show_price: true,
+  show_periods: true,
+  show_earlier: true,
+  show_consumption: true,
+  show_estimate: true,
+  show_chart: true,
+  show_usage: true,
+  show_partial: true,
+  show_share: true,
+  show_bill: true,
+  show_legend: true
+};
+var LAYOUT_PARTS = {
+  full: [
+    "show_price",
+    "show_periods",
+    "show_earlier",
+    "show_consumption",
+    "show_estimate",
+    "show_share",
+    "show_chart",
+    "show_bill",
+    "show_legend"
+  ],
+  compact: ["show_consumption", "show_estimate", "show_share", "show_chart", "show_legend"],
+  line: ["show_consumption", "show_estimate"]
+};
+var SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"];
+function shows(config, part) {
+  const offered = LAYOUT_PARTS[config?.layout ?? "full"];
+  const placed = part === "show_usage" || part === "show_partial" ? offered.includes("show_chart") : offered.includes(part);
+  return placed && (config?.[part] ?? PARTS_SHOWN[part]);
+}
+
+// src/size.ts
+var ROW_STEP_PX = 64;
+var ROW_GAP_PX2 = 8;
+var PART_GAP = 12;
+var EDGES = 2 * 16 + 2 * 1;
+var HEADER = 32;
+var SUB = 14;
+var SEGMENTS = 28;
+var TOTAL = 50;
+var FACTS = 16;
+var ESTIMATE = 90;
+var SHARE = 8;
+var AGAINST = 8;
+var CHART_HEADING = 18;
+var STEPPER = 28;
+var TILE = 78;
+var TILE_GAP = 8;
+var LIST_LEAST = 48;
+var LINE_GIVES = 3;
+function tightened(content, room, lines) {
+  const each = Math.max(content - room, 0) / lines;
+  return each <= LINE_GIVES ? Math.ceil(each * 32) / 32 : 0;
+}
+var LINE_GROWS = 16;
+var GAP_GROWS = 12;
+function spread(spare, lines, gaps) {
+  const line2 = lines ? Math.floor(Math.min(Math.max(spare, 0) / lines, LINE_GROWS) * 32) / 32 : 0;
+  const left = Math.max(spare, 0) - line2 * lines;
+  return { line: line2, gap: gaps ? Math.min(left / gaps, GAP_GROWS) : 0 };
+}
+var CHART_ROWS = [1, 2, 3, 4];
+var DEFAULT_CHART_ROWS = 2;
+var DEFAULT_COST_ROWS = 3;
+var PREDICTION_ROWS = [2, 3, 4];
+var DEFAULT_PREDICTION_ROWS = 2;
+function chartHeight(rows) {
+  return rows * ROW_STEP_PX - PART_GAP;
+}
+function defaultCostRows(config) {
+  return config.layout === "compact" ? DEFAULT_CHART_ROWS : DEFAULT_COST_ROWS;
+}
+var DEFAULT_PRICE_ROWS = DEFAULT_CHART_ROWS;
+function costParts(config, sides, fill) {
+  const chart = shows(config, "show_chart") ? [chartHeight(fill === "least" ? CHART_ROWS[0] : config.chart_rows ?? defaultCostRows(config))] : [];
+  const share = shows(config, "show_share") ? [SHARE + (sides ? AGAINST : 0)] : [];
+  if (config.layout === "compact") {
+    return [HEADER + SUB, ...share, ...chart];
+  }
+  return [
+    HEADER,
+    ...shows(config, "show_periods") ? [SEGMENTS] : [],
+    TOTAL + (shows(config, "show_consumption") ? FACTS : 0) + (sides ? FACTS : 0),
+    ...shows(config, "show_estimate") ? [ESTIMATE] : [],
+    ...share,
+    ...chart
+  ];
+}
+function priceParts(config, site, fill) {
+  const tiles = Math.ceil(tilesOf(config).length / 2);
+  const rows = (set, options, preferred) => chartHeight(fill === "least" ? options[0] : set ?? preferred);
+  const prediction = showsPart(config, "show_prediction") && site.predicted;
+  return [
+    HEADER + SUB,
+    ...showsPart(config, "show_toggle") && site.both ? [SEGMENTS] : [],
+    ...showsPart(config, "show_chart") ? [rows(config.chart_rows, CHART_ROWS, DEFAULT_PRICE_ROWS)] : [],
+    ...hasStepper(config) ? [STEPPER] : [],
+    // Counted two to a row, as on a narrow card. A wider one has them in one, and its charts are so much higher.
+    ...tiles ? [tiles * TILE + (tiles - 1) * TILE_GAP] : [],
+    ...prediction ? [rows(config.prediction_rows, PREDICTION_ROWS, DEFAULT_PREDICTION_ROWS)] : []
+  ];
+}
+function hasStepper(config) {
+  return showsPart(config, "show_stepper") && (showsPart(config, "show_cheapest") || showsPart(config, "show_dearest"));
+}
+var sum = (parts) => EDGES + parts.reduce((total2, part) => total2 + part, 0) + PART_GAP * Math.max(parts.length - 1, 0);
+function costHeight(config, sides, list, fill = "preferred") {
+  return sum(costParts(config, sides, fill)) + (list ? PART_GAP : 0);
+}
+function priceHeight(config, site, fill = "preferred") {
+  return sum(priceParts(config, site, fill));
+}
+function rowsFor(pixels) {
+  return Math.max(1, Math.ceil((pixels + ROW_GAP_PX2) / ROW_STEP_PX - 1e-9));
+}
+function wholeRowsFor(pixels) {
+  return rowsHeight(rowsFor(pixels));
+}
+function validChartRows(rows, options) {
+  return rows === void 0 || rows === null || options.includes(rows);
+}
+
+// src/editor.ts
+var DEFAULTS = { ...PARTS_SHOWN, layout: "full", tax: "included", lines: "all" };
+var UtilityCostCardEditor = class extends SiteEditor {
+  constructor() {
+    super(...arguments);
+    this.typed = ["title", "chart_rows", "list_rows", ...SOFT_MAXES];
+  }
+  data() {
+    const config = this.config;
+    return {
+      ...DEFAULTS,
+      positive: this.site ? defaultPositive(this.site) : "costs",
+      chart_rows: defaultCostRows(config),
+      ...config,
+      shown: LAYOUT_PARTS[config.layout ?? "full"].filter((part) => shows(config, part))
+    };
+  }
+  schema(text) {
+    const { config, site } = this;
+    const line2 = config.layout === "line";
+    const chart = shows(config, "show_chart");
+    const bill = shows(config, "show_bill");
+    const followed = site ? PERIODS.filter((period) => site.periods[period]) : PERIODS;
+    const elementName = (id) => site?.elements.find((element) => element.id === id)?.name ?? "";
+    const list = bill || shows(config, "show_legend") && shows(config, "show_share") && !chart;
+    return [
+      layoutField(COST_LAYOUTS, text),
+      ...siteFields(),
+      {
+        name: "period",
+        selector: { select: { mode: "dropdown", options: followed.map((value) => ({ value, label: text(`periods.${value}`) })) } }
+      },
+      shownField(LAYOUT_PARTS[config.layout ?? "full"], (part) => text(`editor.${part}`)),
+      ...chart ? [
+        numberField("chart_rows", CHART_ROWS[0], CHART_ROWS.at(-1)),
+        { name: "show_partial", selector: { boolean: {} } },
+        { name: "show_usage", selector: { boolean: {} } },
+        ...shows(config, "show_usage") ? [numberField("consumption_soft_max", 0, void 0, "any")] : [],
+        numberField("cost_soft_max", 0, void 0, "any")
+      ] : [],
+      dropdown("tax", TAX_MODES, text),
+      // Which side counts up matters only on a site that has income.
+      ...site?.elements.some((element) => element.income) ? [dropdown("positive", POSITIVES, text)] : [],
+      ...bill ? [dropdown("lines", LINES, text)] : [],
+      // Named by the site, so they are offered once the site has been read.
+      ...site ? [
+        {
+          name: "hidden_elements",
+          selector: {
+            select: {
+              multiple: true,
+              options: site.elements.map((element) => ({ value: element.id, label: element.name }))
+            }
+          }
+        }
+      ] : [],
+      ...site && !line2 ? [
+        {
+          name: "picked_items",
+          selector: {
+            select: {
+              multiple: true,
+              options: site.items.map((item) => ({
+                value: item.id,
+                label: site.elements.length > 1 ? `${elementName(item.element)} \xB7 ${item.name}` : item.name
+              }))
+            }
+          }
+        },
+        colorFields(site, site.elements, text)
+      ] : [],
+      ...list ? listRowsField(heightStyle(config, "grid") !== "") : [],
+      interactionsSection()
+    ];
+  }
+  configFrom(config) {
+    partsFromTicks(config, LAYOUT_PARTS[this.config.layout ?? "full"]);
+    if (config.site !== this.config.site) {
+      delete config.hidden_elements;
+      delete config.picked_items;
+      delete config.colors;
+    }
+    for (const key of SOFT_MAXES) {
+      if (!(Number(config[key]) > 0)) {
+        delete config[key];
+      }
+    }
+    tidy(config, {
+      ...DEFAULTS,
+      // The site's own default is left out too, so the card follows the site should its utility change.
+      positive: this.site ? defaultPositive(this.site) : "costs",
+      // By the layout before, whose default the form showed.
+      chart_rows: defaultCostRows(this.config)
+    });
+    return config;
+  }
+};
+if (!customElements.get("utility-cost-card-editor")) {
+  customElements.define("utility-cost-card-editor", UtilityCostCardEditor);
+}
+
+// src/fade.ts
 var fadeStyles = i`
     .fades {
         --fade-length: min(24px, 25%);
@@ -1140,27 +2179,46 @@ var fadeStyles = i`
     }
 
     .fade-top {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
-        );
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px))
+            ),
+            linear-gradient(#000, #000);
     }
 
     .fade-bottom {
-        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px));
+        mask-image: linear-gradient(to top, transparent, #000 var(--fade-length, 24px)), linear-gradient(#000, #000);
     }
 
     .fade-top.fade-bottom {
-        mask-image: linear-gradient(
-            to bottom,
-            #000 var(--fade-top-offset, 0px),
-            transparent var(--fade-top-offset, 0px),
-            #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
-            #000 calc(100% - var(--fade-length, 24px)),
-            transparent
-        );
+        mask-image:
+            linear-gradient(
+                to bottom,
+                #000 var(--fade-top-offset, 0px),
+                transparent var(--fade-top-offset, 0px),
+                #000 calc(var(--fade-top-offset, 0px) + var(--fade-length, 24px)),
+                #000 calc(100% - var(--fade-length, 24px)),
+                transparent
+            ),
+            linear-gradient(#000, #000);
+    }
+
+    /*
+     * The fade stops short of the part's own scrollbar, which a second layer keeps whole. --look-bar is what the bar
+     * takes, from look.ts, and nothing in a card without it.
+     */
+    .fade-top,
+    .fade-bottom {
+        mask-size:
+            calc(100% - var(--look-bar, 0px)) 100%,
+            var(--look-bar, 0px) 100%;
+        mask-position:
+            0 0,
+            100% 0;
+        mask-repeat: no-repeat;
     }
 
     /* Over the card's own scrollbar style, whatever its selector. */
@@ -1242,686 +2300,17 @@ var ScrollFade = class {
   }
 };
 
-// src/localize/languages/en.json
-var en_default = {
-  common: {
-    name: "Utility cost",
-    description: "A site's costs from the Utility cost tracker integration",
-    invalid_configuration: "Invalid configuration.",
-    invalid_height: "Invalid height. height and max_height must be positive numbers of pixels, and height_mode auto, fixed or max.",
-    invalid_row_step: "Invalid rounding. row_step must be full or half.",
-    invalid_scroll_indicator: "Invalid scroll_indicator. It must be both, fade or scrollbar.",
-    invalid_period: "Invalid period. It must be hour, day, week, month or year.",
-    invalid_tax: "Invalid tax. It must be included, separate or none.",
-    invalid_lines: "Invalid lines. It must be all, picked or none.",
-    invalid_soft_max: "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
-    no_site: "Choose a site in the card's settings",
-    not_found: "The site wasn't found. It may have been removed, or it isn't loaded.",
-    unavailable: "The site's costs are not available right now",
-    price_name: "Utility price",
-    price_description: "A site's prices by the hour from the Utility cost tracker integration, with what is predicted of them",
-    invalid_hours: "Invalid hours. hours_past and hours_future must be zero or positive numbers.",
-    invalid_color_by: "Invalid color_by. It must be elements or thresholds.",
-    invalid_thresholds: "Invalid thresholds. It must be a list, each with a value and a color.",
-    no_prices: "The site has no known prices right now",
-    invalid_scope: "Invalid scope. It must be all or changing.",
-    invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number.",
-    invalid_price_soft_max: "Invalid price_soft_max. It must be a positive number.",
-    invalid_prediction_start: "Invalid prediction_start. It must be known_end, now or chart_end."
-  },
-  periods: {
-    hour: "Hour",
-    day: "Day",
-    week: "Week",
-    month: "Month",
-    year: "Year"
-  },
-  card: {
-    price_now: "Price now",
-    sale_now: "Selling price now",
-    sold: "sold",
-    sold_total: "Sold",
-    costs: "costs {amount}",
-    income: "income {amount}",
-    now: "now {price}",
-    today: "Today",
-    yesterday: "Yesterday",
-    week: "Week {number}",
-    earlier: "Earlier period",
-    later: "Later period",
-    average: "average {price}",
-    average_short: "avg. {price}",
-    estimate: "Estimate for the whole period",
-    estimate_from: "The estimate shows from {date}",
-    estimate_short: "estimate {amount}",
-    so_far: "So far",
-    rest: "The rest as in the previous period",
-    rest_rate: "The rest by the last {days} days",
-    previous_same: "The previous at the same point",
-    previous_whole: "The previous whole period",
-    previous: "The previous period",
-    no_change: "\xB1 0 %",
-    includes_fees: "incl. fixed fees {amount}",
-    before_tax: "Before tax",
-    tax: "Tax",
-    tax_rate: "Tax {rate} %",
-    total: "Total",
-    removed: "Removed items",
-    used: "Consumption",
-    total_before_tax: "Total before tax",
-    of_which_tax: "of which tax",
-    share: "Shares of the total",
-    chart: "Cost over the period",
-    cheapest: "Cheapest",
-    mean: "Average",
-    dearest: "Most expensive",
-    miss: "Prediction missed by on average",
-    predicted: "Predicted",
-    predicted_legend: "prediction",
-    difference: "Difference",
-    prediction: "Prediction",
-    price_chart: "Prices",
-    prediction_chart: "Predicted prices",
-    prices_ended: "Known prices ended on {time}"
-  },
-  editor: {
-    site: "Site",
-    title: "Title",
-    title_helper: "The site's name when left empty",
-    period: "Period shown first",
-    period_helper: "The month when left empty, or the site's longest period when it doesn't follow months",
-    parts: "Parts shown",
-    show_price: "Price now",
-    show_periods: "Period switch",
-    show_earlier: "Earlier periods",
-    show_consumption: "Consumption and average price",
-    show_estimate: "Estimate and the previous period",
-    show_chart: "Chart",
-    show_usage: "Consumption as a line in the chart",
-    show_share: "Share bar",
-    show_bill: "Bill",
-    show_legend: "Legend, when the bill is off",
-    tax: "Tax",
-    tax_included: "In the prices",
-    tax_separate: "On a row of its own",
-    tax_none: "Left out",
-    positive: "Shown as positive",
-    positive_helper: "The other side is subtracted from the total and drawn under zero in the chart",
-    positive_costs: "Costs",
-    positive_income: "Income",
-    consumption_soft_max: "Consumption scale at least",
-    consumption_soft_max_helper: "Per hour, in kW for energy in kWh. Higher use grows the scale.",
-    cost_soft_max: "Cost scale at least",
-    cost_soft_max_helper: "Per hour. A bar an hour long gets this as it is, a day long 24 times this and a month long 730 times. Higher costs grow the scale.",
-    lines: "The bill's lines",
-    lines_all: "All",
-    lines_picked: "Only the picked ones",
-    lines_none: "None",
-    hidden_elements: "Hidden elements",
-    hidden_elements_helper: "A hidden element is left out of the total, the chart and the estimate too",
-    picked_items: "Picked lines",
-    picked_items_helper: "A picked line gets a colour of its own in the legend, the bars and the share bar",
-    colors: "Element colours",
-    row_step: "Rounding in a sections view",
-    row_step_helper: "With automatic row height, the card's height is rounded up to whole rows, or to half rows to save space.",
-    row_step_full: "Whole rows",
-    row_step_half: "Half rows",
-    scroll_indicator: "Scrolling",
-    scroll_indicator_helper: "Shown when the card's height is limited and its content doesn't all fit",
-    scroll_indicator_both: "Faded edge and scrollbar",
-    scroll_indicator_fade: "Faded edge",
-    scroll_indicator_scrollbar: "Scrollbar",
-    show_current: "Current price",
-    show_split: "Current price by element",
-    show_match: "How the prediction matched",
-    show_tiles: "Cheapest, average and most expensive",
-    show_prediction: "Prediction chart",
-    show_price_legend: "Legend",
-    hours_past: "Hours past",
-    hours_future: "Hours ahead",
-    hours_future_helper: "Leave it empty to show all known prices",
-    color_by: "Bar colours",
-    color_by_elements: "By element",
-    color_by_thresholds: "By price",
-    thresholds: "Price thresholds",
-    thresholds_helper: "A bar takes the colour of the highest threshold its price reaches",
-    threshold_value: "Price from",
-    threshold_color: "Colour",
-    split_thresholds: "Split by element",
-    split_thresholds_helper: "The elements are shades of the threshold's colour",
-    show_toggle: "Switch between the total and the changing price",
-    scope: "Show first",
-    scope_helper: "Without the switch, it is what the card always shows",
-    scope_all: "Total",
-    scope_changing: "Changing price only",
-    threshold_element: "Price the thresholds apply to",
-    threshold_element_helper: "Leave it empty to use the total",
-    grey_others: "Other elements in grey",
-    grey_others_helper: "Only the element the thresholds apply to has their colour. With the total, it is the changing price.",
-    prediction_days: "Days of prediction at most",
-    prediction_days_helper: "Leave it empty to show the whole prediction",
-    price_soft_max: "Price scale at least",
-    price_soft_max_helper: "Keeps low prices low in the charts. Higher prices grow the scale.",
-    prediction_start: "Prediction starts",
-    prediction_start_known_end: "From the end of known prices",
-    prediction_start_now: "From the current time",
-    prediction_start_chart_end: "From the end of the price chart",
-    show_known_prices: "Show the known prices in the prediction chart",
-    show_known_prices_helper: "Otherwise what was predicted of them is shown"
-  }
-};
-
-// src/localize/languages/fi.json
-var fi_default = {
-  common: {
-    name: "K\xE4ytt\xF6kulut",
-    description: "Kohteen kulut Utility cost tracker -integraatiosta",
-    invalid_configuration: "Virheellinen m\xE4\xE4ritys.",
-    invalid_height: "Virheellinen korkeus. Korkeuksien (height ja max_height) on oltava positiivisia lukuja pikselein\xE4, ja korkeustilan (height_mode) auto, fixed tai max.",
-    invalid_row_step: "Virheellinen py\xF6ristys. Py\xF6ristyksen (row_step) on oltava full tai half.",
-    invalid_scroll_indicator: "Virheellinen scroll_indicator. Sen on oltava both, fade tai scrollbar.",
-    invalid_period: "Virheellinen period. Sen on oltava hour, day, week, month tai year.",
-    invalid_tax: "Virheellinen tax. Sen on oltava included, separate tai none.",
-    invalid_lines: "Virheellinen lines. Sen on oltava all, picked tai none.",
-    invalid_soft_max: "Virheellinen asteikon v\xE4himm\xE4iskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
-    no_site: "Valitse kohde kortin asetuksista",
-    not_found: "Kohdetta ei l\xF6ytynyt. Se on ehk\xE4 poistettu, tai sit\xE4 ei ole ladattu.",
-    unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla",
-    price_name: "K\xE4ytt\xF6hinnat",
-    price_description: "Kohteen hinnat tunneittain Utility cost tracker -integraatiosta ja niiden ennuste",
-    invalid_hours: "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
-    invalid_color_by: "Virheellinen color_by. Sen on oltava elements tai thresholds.",
-    invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
-    no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
-    invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
-    invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
-    invalid_price_soft_max: "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
-    invalid_prediction_start: "Virheellinen prediction_start. Sen on oltava known_end, now tai chart_end."
-  },
-  periods: {
-    hour: "Tunti",
-    day: "P\xE4iv\xE4",
-    week: "Viikko",
-    month: "Kuukausi",
-    year: "Vuosi"
-  },
-  card: {
-    price_now: "Hinta nyt",
-    sale_now: "Myyntihinta nyt",
-    sold: "myyty",
-    sold_total: "Myyty",
-    costs: "kulut {amount}",
-    income: "tulot {amount}",
-    now: "nyt {price}",
-    today: "T\xE4n\xE4\xE4n",
-    yesterday: "Eilen",
-    week: "Viikko {number}",
-    earlier: "Aiempi jakso",
-    later: "My\xF6hempi jakso",
-    average: "keskim\xE4\xE4rin {price}",
-    average_short: "ka. {price}",
-    estimate: "Arvio koko jaksolle",
-    estimate_from: "Arvio n\xE4kyy {date} alkaen",
-    estimate_short: "arvio {amount}",
-    so_far: "T\xE4h\xE4n asti",
-    rest: "Loppu kuten edellisess\xE4 jaksossa",
-    rest_rate: "Loppuosa viimeisen {days} p\xE4iv\xE4n perusteella",
-    previous_same: "Edellinen samaan aikaan",
-    previous_whole: "Edellinen koko jakso",
-    previous: "Edellinen jakso",
-    no_change: "\xB1 0 %",
-    includes_fees: "sis. kiinte\xE4t maksut {amount}",
-    before_tax: "Veroton",
-    tax: "Vero",
-    tax_rate: "Vero {rate} %",
-    total: "Yhteens\xE4",
-    removed: "Poistetut rivit",
-    used: "Kulutus",
-    total_before_tax: "Yhteens\xE4, veroton",
-    of_which_tax: "josta veroa",
-    share: "Osuudet summasta",
-    chart: "Kulut jakson aikana",
-    cheapest: "Halvin",
-    mean: "Keskiarvo",
-    dearest: "Kallein",
-    miss: "Ennuste poikkesi keskim\xE4\xE4rin",
-    predicted: "Ennustettu",
-    predicted_legend: "ennuste",
-    difference: "Ero",
-    prediction: "Ennuste",
-    price_chart: "Hinnat",
-    prediction_chart: "Ennustetut hinnat",
-    prices_ended: "Tiedossa olevat hinnat loppuivat {time}"
-  },
-  editor: {
-    site: "Kohde",
-    title: "Otsikko",
-    title_helper: "Tyhj\xE4n\xE4 kohteen nimi",
-    period: "Ensin n\xE4ytett\xE4v\xE4 jakso",
-    period_helper: "Tyhj\xE4n\xE4 kuukausi, tai kohteen pisin jakso, jos se ei seuraa kuukausia",
-    parts: "N\xE4ytett\xE4v\xE4t osat",
-    show_price: "Hinta nyt",
-    show_periods: "Jakson valinta",
-    show_earlier: "Aiemmat jaksot",
-    show_consumption: "Kulutus ja keskihinta",
-    show_estimate: "Arvio ja edellinen jakso",
-    show_chart: "Kaavio",
-    show_usage: "Kulutus viivana kaaviossa",
-    show_share: "Osuuspalkki",
-    show_bill: "Lasku",
-    show_legend: "Selite, kun lasku ei ole n\xE4kyviss\xE4",
-    tax: "Verot",
-    tax_included: "Hinnoissa",
-    tax_separate: "Omalla rivill\xE4\xE4n",
-    tax_none: "Ei veroja",
-    positive: "Positiivisena n\xE4ytet\xE4\xE4n",
-    positive_helper: "Toinen puoli v\xE4hennet\xE4\xE4n summasta ja piirret\xE4\xE4n kaavioon nollan alle",
-    positive_costs: "Kulut",
-    positive_income: "Tulot",
-    consumption_soft_max: "Kulutuksen asteikko v\xE4hint\xE4\xE4n",
-    consumption_soft_max_helper: "Tunnissa, kWh-energialle kW. Suurempi kulutus kasvattaa asteikkoa.",
-    cost_soft_max: "Kustannusten asteikko v\xE4hint\xE4\xE4n",
-    cost_soft_max_helper: "Tunnissa. Tunnin pylv\xE4s saa t\xE4m\xE4n sellaisenaan, vuorokauden pylv\xE4s 24-kertaisena ja kuukauden pylv\xE4s 730-kertaisena. Suuremmat kulut kasvattavat asteikkoa.",
-    lines: "Laskun rivit",
-    lines_all: "Kaikki",
-    lines_picked: "Vain eritellyt",
-    lines_none: "Ei rivej\xE4",
-    hidden_elements: "Piilotetut osat",
-    hidden_elements_helper: "Piilotettu osa j\xE4\xE4 pois my\xF6s summasta, kaaviosta ja arviosta",
-    picked_items: "Eritellyt rivit",
-    picked_items_helper: "Eritelty rivi saa oman v\xE4rins\xE4 selitteeseen, pylv\xE4isiin ja osuuspalkkiin",
-    colors: "Osien v\xE4rit",
-    row_step: "Py\xF6ristys osioihin jaetussa n\xE4kym\xE4ss\xE4",
-    row_step_helper: "Automaattisella rivikorkeudella kortin korkeus py\xF6ristet\xE4\xE4n yl\xF6sp\xE4in kokonaisiin riveihin, tai tilan s\xE4\xE4st\xE4miseksi puolikkaisiin riveihin.",
-    row_step_full: "Kokonaisiin riveihin",
-    row_step_half: "Puolikkaisiin riveihin",
-    scroll_indicator: "Vieritys",
-    scroll_indicator_helper: "N\xE4kyy, kun kortin korkeus on rajattu eik\xE4 koko sis\xE4lt\xF6 mahdu siihen",
-    scroll_indicator_both: "H\xE4ivytetty reuna ja vierityspalkki",
-    scroll_indicator_fade: "H\xE4ivytetty reuna",
-    scroll_indicator_scrollbar: "Vierityspalkki",
-    show_current: "Hinta nyt",
-    show_split: "Hinta nyt osien mukaan",
-    show_match: "Ennusteen osuvuus",
-    show_tiles: "Halvin, keskiarvo ja kallein",
-    show_prediction: "Ennustekaavio",
-    show_price_legend: "Selite",
-    hours_past: "Tunteja taaksep\xE4in",
-    hours_future: "Tunteja eteenp\xE4in",
-    hours_future_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n kaikki tiedossa olevat hinnat",
-    color_by: "Pylv\xE4iden v\xE4rit",
-    color_by_elements: "Osien mukaan",
-    color_by_thresholds: "Hinnan mukaan",
-    thresholds: "Hintarajat",
-    thresholds_helper: "Pylv\xE4s saa korkeimman hintansa saavuttaman rajan v\xE4rin",
-    threshold_value: "Hinta v\xE4hint\xE4\xE4n",
-    threshold_color: "V\xE4ri",
-    split_thresholds: "Jaa osiin",
-    split_thresholds_helper: "Osat ovat rajan v\xE4rin s\xE4vyj\xE4",
-    show_toggle: "Valinta kokonaishinnan ja muuttuvan hinnan v\xE4lill\xE4",
-    scope: "Ensin n\xE4ytett\xE4v\xE4 hinta",
-    scope_helper: "Ilman valintaa kortti n\xE4ytt\xE4\xE4 aina t\xE4m\xE4n",
-    scope_all: "Kokonaishinta",
-    scope_changing: "Vain muuttuva hinta",
-    threshold_element: "Hinta, jota rajat koskevat",
-    threshold_element_helper: "Tyhj\xE4n\xE4 rajat koskevat kokonaishintaa",
-    grey_others: "Muut osat harmaina",
-    grey_others_helper: "Vain osa, jota rajat koskevat, saa rajan v\xE4rin. Kokonaishinnalla se on muuttuva hinta.",
-    prediction_days: "Ennustetta enint\xE4\xE4n (p\xE4iv\xE4\xE4)",
-    prediction_days_helper: "Tyhj\xE4n\xE4 n\xE4ytet\xE4\xE4n koko ennuste",
-    price_soft_max: "Hinnan asteikko v\xE4hint\xE4\xE4n",
-    price_soft_max_helper: "Pit\xE4\xE4 halvat hinnat matalina kaavioissa. Kalliimmat hinnat kasvattavat asteikkoa.",
-    prediction_start: "Ennusteen alku",
-    prediction_start_known_end: "Tiedossa olevien hintojen lopusta",
-    prediction_start_now: "Nykyhetkest\xE4",
-    prediction_start_chart_end: "Hintakaavion lopusta",
-    show_known_prices: "N\xE4yt\xE4 tiedossa olevat hinnat ennustekaaviossa",
-    show_known_prices_helper: "Muuten niiden kohdalla n\xE4ytet\xE4\xE4n, mit\xE4 niist\xE4 ennustettiin"
-  }
-};
-
-// src/localize/localize.ts
-var FILES = { "./languages/en.json": en_default, "./languages/fi.json": fi_default };
-var LANGUAGES = Object.fromEntries(
-  Object.entries(FILES).map(([path, table]) => [path.replace(/^.*\/|\.json$/g, "").toLowerCase(), table])
-);
-var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
-function translate(language, key) {
-  for (const code of languageCodes(language)) {
-    const text = read(LANGUAGES[code], key);
-    if (text !== void 0) {
-      return text;
-    }
-  }
-  return read(LANGUAGES.en, key) ?? key;
-}
-function languageCodes(language) {
-  const tag = (language ?? "en").trim().toLowerCase().replace(/_/g, "-");
-  const base = tag.split("-")[0];
-  return tag === base ? [base] : [tag, base];
-}
-function read(table, key) {
-  let value = table;
-  for (const part of key.split(".")) {
-    if (value === null || typeof value !== "object") {
-      return void 0;
-    }
-    value = value[part];
-  }
-  return typeof value === "string" ? value : void 0;
-}
-function browserLanguage() {
-  return document.documentElement.lang || navigator.language || "en";
-}
-
-// src/height.ts
-var HEIGHT_MODES = ["auto", "fixed", "max"];
-var pixels = (value) => value == null || typeof value === "number" && Number.isFinite(value) && value > 0;
-function validHeight(config) {
-  return (config.height_mode == null || HEIGHT_MODES.includes(config.height_mode)) && pixels(config.height) && pixels(config.max_height);
-}
-function heightMode(config) {
-  return config.height_mode ?? (config.height ? "fixed" : config.max_height ? "max" : "auto");
-}
-var ROW_HEIGHT = 56;
-var ROW_GAP = 8;
-function heightStyle(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout === "grid" && typeof rows === "number") {
-    return "height: 100%";
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return `height: ${Math.max(config.height, minimum)}px`;
-  }
-  return mode === "max" && config.max_height ? `max-height: ${Math.max(config.max_height, minimum)}px` : "";
-}
-function gridMinRows(minimum) {
-  return Math.max(1, Math.ceil((minimum + ROW_GAP) / (ROW_HEIGHT + ROW_GAP)));
-}
-function heightCardSize(config, content, minimum = 0) {
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return Math.max(1, Math.round(Math.max(config.height, minimum) / 50));
-  }
-  return mode === "max" && config.max_height ? Math.max(1, Math.min(content, Math.round(Math.max(config.max_height, minimum) / 50))) : content;
-}
-
-// src/rows.ts
-var ROW_STEPS = ["full", "half"];
-var ROW_PX = 64;
-var ROW_GAP_PX = 8;
-function validRowStep(config) {
-  return config.row_step === void 0 || config.row_step === null || ROW_STEPS.includes(config.row_step);
-}
-var step = (config) => config.row_step === "half" ? ROW_PX / 2 : ROW_PX;
-var SLACK_PX = 0.01;
-function drawnScale(card) {
-  const layout = Number.parseFloat(getComputedStyle(card).width) || 0;
-  const drawn = card.getBoundingClientRect().width;
-  return layout > 0 && drawn > 0 ? drawn / layout : 1;
-}
-function filledHeight(content, config, limit = Infinity) {
-  return Math.min(Math.max(1, Math.ceil((content - SLACK_PX + ROW_GAP_PX) / step(config))) * step(config) - ROW_GAP_PX, limit);
-}
-function spareRoom(filled, content) {
-  return Math.max(0, Math.floor(filled - content + SLACK_PX));
-}
-function fillLimit(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout !== "grid" || typeof rows === "number") {
-    return 0;
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return 0;
-  }
-  if (mode !== "max" || !config.max_height) {
-    return Infinity;
-  }
-  const down = Math.floor((config.max_height + ROW_GAP_PX) / step(config)) * step(config) - ROW_GAP_PX;
-  return Math.max(down, filledHeight(minimum, config));
-}
-function filledStyle(config, layout, minimum, filled) {
-  const limit = fillLimit(config, layout, minimum);
-  if (!limit) {
-    return heightStyle(config, layout, minimum);
-  }
-  return [limit < Infinity && `max-height: ${limit}px`, filled && `min-height: ${filled}px`].filter(Boolean).join("; ");
-}
-function rowStepSchema(config, text) {
-  if (heightMode(config) === "fixed" && config.height) {
-    return [];
-  }
-  return [
-    {
-      name: "row_step",
-      selector: {
-        select: { mode: "dropdown", options: ROW_STEPS.map((value) => ({ value, label: text(`editor.row_step_${value}`) })) }
-      }
-    }
-  ];
-}
-function rowStepData(config) {
-  return { ...config, row_step: config.row_step ?? "full" };
-}
-function tidyRowStep(config) {
-  const tidied = { ...config };
-  if (tidied.row_step !== "half" || heightMode(tidied) === "fixed" && tidied.height) {
-    delete tidied.row_step;
-  }
-  return tidied;
-}
-
-// src/types.ts
-var TAX_MODES = ["included", "separate", "none"];
-var POSITIVES = ["costs", "income"];
-var LINES = ["all", "picked", "none"];
-var PARTS_SHOWN = {
-  show_price: true,
-  show_periods: true,
-  show_earlier: true,
-  show_consumption: true,
-  show_estimate: true,
-  show_chart: true,
-  show_usage: true,
-  show_share: false,
-  show_bill: true,
-  show_legend: true
-};
-var SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"];
-function shows(config, part) {
-  return config?.[part] ?? PARTS_SHOWN[part];
-}
-
-// src/editor.ts
-var DEFAULTS = { ...PARTS_SHOWN, tax: "included", lines: "all" };
-function schema(site, config, text) {
-  const select = (name, values, prefix) => ({
-    name,
-    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`${prefix}${value}`) })) } }
-  });
-  const elementName = (id) => site?.elements.find((element) => element.id === id)?.name ?? "";
-  return [
-    { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
-    { name: "title", selector: { text: {} } },
-    select("period", site ? PERIODS.filter((period) => site.periods[period]) : PERIODS, "periods."),
-    {
-      name: "parts",
-      type: "expandable",
-      flatten: true,
-      title: text("editor.parts"),
-      schema: Object.keys(PARTS_SHOWN).map((name) => ({ name, selector: { boolean: {} } }))
-    },
-    select("tax", TAX_MODES, "editor.tax_"),
-    // Which side counts up matters only on a site that has income.
-    ...site?.elements.some((element) => element.income) ? [select("positive", POSITIVES, "editor.positive_")] : [],
-    // The chart's scales, which a card without the chart, or without its line, has no use for.
-    ...shows(config, "show_chart") ? [...shows(config, "show_usage") ? ["consumption_soft_max"] : [], "cost_soft_max"].map((name) => ({
-      name,
-      selector: { number: { min: 0, step: "any", mode: "box" } }
-    })) : [],
-    // The bill's own setting, which a card without the bill has no use for.
-    ...shows(config, "show_bill") ? [select("lines", LINES, "editor.lines_")] : [],
-    // Named by the site, so they are offered once the site has been read.
-    ...site ? [
-      {
-        name: "hidden_elements",
-        selector: {
-          select: { multiple: true, options: site.elements.map((element) => ({ value: element.id, label: element.name })) }
-        }
-      },
-      {
-        name: "picked_items",
-        selector: {
-          select: {
-            multiple: true,
-            options: site.items.map((item) => ({
-              value: item.id,
-              label: site.elements.length > 1 ? `${elementName(item.element)} \xB7 ${item.name}` : item.name
-            }))
-          }
-        }
-      },
-      {
-        // Not flattened, so the colours are an object by the elements' ids.
-        name: "colors",
-        type: "expandable",
-        title: text("editor.colors"),
-        // An element without a colour shows the one of its place, which a theme may have changed.
-        schema: site.elements.map((element) => ({
-          name: element.id,
-          label: element.name,
-          selector: {
-            ui_color: {
-              default_color: element.income ? INCOME_COLOR_NAME : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length]
-            }
-          }
-        }))
-      }
-    ] : [],
-    ...rowStepSchema(config, text),
-    ...scrollIndicatorSchema(text)
-  ];
-}
-var UtilityCostCardEditor = class extends i4 {
-  constructor() {
-    super(...arguments);
-    this.config = { type: "custom:utility-cost-card" };
-  }
-  setConfig(config) {
-    this.config = { ...config };
-  }
-  willUpdate(changed) {
-    if (changed.has("config") || changed.has("hass")) {
-      this.readSite();
-    }
-  }
-  render() {
-    if (!this.hass) {
-      return A;
-    }
-    return b2`
-            <ha-form
-                .hass=${this.hass}
-                .data=${{
-      ...DEFAULTS,
-      positive: this.site ? defaultPositive(this.site) : "costs",
-      ...scrollIndicatorData(rowStepData(this.config), DEFAULT_SCROLL_INDICATOR)
-    }}
-                .schema=${schema(this.site, this.config, (key) => this.text(key))}
-                .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
-  }
-  /** The site's elements and items, for the lists of the ones to hide, to pick and to colour. */
-  readSite() {
-    const entry = this.config.site;
-    if (!this.hass?.callWS || entry === this.asked) {
-      return;
-    }
-    this.asked = entry;
-    this.site = void 0;
-    if (!entry) {
-      return;
-    }
-    this.hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }).then((site) => {
-      if (this.asked === entry) {
-        this.site = site;
-      }
-    }).catch(() => {
-    });
-  }
-  valueChanged(event) {
-    const config = tidyScrollIndicator(tidyRowStep(event.detail.value), DEFAULT_SCROLL_INDICATOR);
-    if (config.site !== this.config.site) {
-      delete config.hidden_elements;
-      delete config.picked_items;
-      delete config.colors;
-    }
-    for (const key of ["title", "period", "site"]) {
-      if (!config[key]) {
-        delete config[key];
-      }
-    }
-    for (const key of SOFT_MAXES) {
-      if (!(Number(config[key]) > 0)) {
-        delete config[key];
-      }
-    }
-    for (const key of ["hidden_elements", "picked_items"]) {
-      if (!config[key]?.length) {
-        delete config[key];
-      }
-    }
-    const colors = Object.entries(config.colors ?? {}).filter(([, color]) => color && color !== "default");
-    if (colors.length) {
-      config.colors = Object.fromEntries(colors);
-    } else {
-      delete config.colors;
-    }
-    if (this.site && config.positive === defaultPositive(this.site)) {
-      delete config.positive;
-    }
-    for (const [key, value] of Object.entries(DEFAULTS)) {
-      if (config[key] === value || config[key] === void 0 || config[key] === null) {
-        delete config[key];
-      }
-    }
-    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
-  helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
-  }
-  language() {
-    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-  }
-};
-__decorateClass([
-  n4({ attribute: false })
-], UtilityCostCardEditor.prototype, "hass", 2);
-__decorateClass([
-  r5()
-], UtilityCostCardEditor.prototype, "config", 2);
-__decorateClass([
-  r5()
-], UtilityCostCardEditor.prototype, "site", 2);
-if (!customElements.get("utility-cost-card-editor")) {
-  customElements.define("utility-cost-card-editor", UtilityCostCardEditor);
-}
-
 // src/plot.ts
 var NUMBER_HEIGHT = 15;
 var NUMBER_GAP = 3;
-var LEGEND_PADDING = 6;
+var LEGEND_PADDING = 5;
 var LEGEND_SHARE = 0.3;
+var PLOT_SIDE = 4;
+var INSET = PLOT_SIDE + 1;
+function alongBars(event) {
+  const plot = event.currentTarget.getBoundingClientRect();
+  return Math.min(Math.max((event.clientX - plot.left - INSET) / (plot.width - 2 * INSET), 0), 1 - 1e-6);
+}
 var LABEL_SHARE = 0.013;
 var labelFits = (share, label) => Math.min(share, 1 - share) >= label.length * LABEL_SHARE;
 var numbersRoom = (numbers, unit) => numbers.map((number) => `${number} ${unit}`).join("\n");
@@ -1939,11 +2328,21 @@ function fitLegend(legend, plot, scale2, beside = false) {
   return { share: Math.min(Math.round(share * 100) / 100, 1), reaches: legend.offsetLeft < room };
 }
 var plotStyles = i`
-    :host {
-        --plot-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
-        --plot-border: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
-        --plot-grid: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
-        --plot-radius: 7px;
+    .chart {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+    /* The popup is beside the plot, which clips what it holds. */
+    .frame {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 0;
+        display: flex;
+    }
+    .frame > .look-plot {
+        flex: 1 1 0;
+        min-width: 0;
     }
     /* Each number is under its line, over the bars. */
     .numbers {
@@ -1960,21 +2359,12 @@ var plotStyles = i`
         visibility: hidden;
         font-style: normal;
     }
-    .numbers span,
-    .numbers [data-room] {
-        position: absolute;
+    .numbers .look-plate {
         left: ${NUMBER_GAP}px;
         margin-top: ${NUMBER_GAP}px;
-        padding: 0 4px;
-        border-radius: 3px;
-        font-size: 10.5px;
-        line-height: ${NUMBER_HEIGHT}px;
         font-variant-numeric: tabular-nums;
-        white-space: nowrap;
-        color: var(--secondary-text-color);
-        background: color-mix(in srgb, var(--card-background-color, var(--ha-card-background)) 70%, transparent);
     }
-    .numbers.rate span {
+    .numbers.rate .look-plate {
         left: auto;
         right: ${NUMBER_GAP}px;
     }
@@ -1984,41 +2374,81 @@ var plotStyles = i`
             display: none;
         }
     }
-    /* Over the chart, whose bars end under it. */
-    .legend.inside {
-        position: absolute;
+    .look-plate.look-legend {
         top: ${NUMBER_GAP}px;
         right: ${NUMBER_GAP}px;
+        box-sizing: border-box;
         max-width: calc(100% - ${2 * NUMBER_GAP}px);
         max-height: calc(100% - ${2 * NUMBER_GAP}px);
         overflow: hidden;
-        box-sizing: border-box;
-        display: flex;
         flex-wrap: wrap;
         gap: 0 10px;
-        padding: 0 ${LEGEND_PADDING}px;
-        border-radius: 3px;
-        font-size: 11px;
-        line-height: 18px;
-        color: var(--secondary-text-color);
-        background: color-mix(in srgb, var(--card-background-color, var(--ha-card-background)) 80%, transparent);
-        pointer-events: none;
     }
-    .legend.inside span {
+    .look-legend > span {
         display: flex;
         align-items: center;
-    }
-    .legend.inside i {
-        flex: none;
-        margin: 0 6px 0 0;
-    }
-    .axis-row {
-        flex: none;
-        display: flex;
-    }
-    .axis-row .axis {
-        flex: 1 1 0;
         min-width: 0;
+        max-width: 100%;
+        white-space: nowrap;
+    }
+    .dot {
+        display: inline-block;
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        margin-inline-end: 5px;
+    }
+    /* As wide as the bars, so its labels are under them. */
+    .axis {
+        flex: none;
+        position: relative;
+        margin: 0 ${INSET}px;
+        height: 18px;
+        box-sizing: border-box;
+        padding-top: 4px;
+        font-size: 10.5px;
+        line-height: 14px;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
+    }
+    .axis span {
+        position: absolute;
+        transform: translateX(-50%);
+        white-space: nowrap;
+    }
+    .tip {
+        display: flex;
+        flex-direction: column;
+        min-width: 120px;
+        max-width: 70%;
+    }
+    .tip > span {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--secondary-text-color);
+    }
+    /* A name too long for the popup wraps under itself, and its amount stays on the right. */
+    .tip > span > :first-child {
+        display: flex;
+        min-width: 0;
+        white-space: normal;
+    }
+    .tip > span > :last-child {
+        flex: none;
+    }
+    .tip .dot {
+        margin-top: 3.5px;
+    }
+    .tip .rule {
+        margin-top: 2px;
+        padding-top: 3px;
+        border-top: 1px solid var(--divider-color);
+    }
+    .tip em {
+        font-style: normal;
+        color: var(--primary-color);
     }
 `;
 
@@ -2031,285 +2461,1033 @@ function niceUp(value) {
   const lead = value / power;
   return (lead <= 1.000001 ? 1 : lead <= 2.000001 ? 2 : lead <= 2.500001 ? 2.5 : lead <= 5.000001 ? 5 : 10) * power;
 }
-function decimals(step2) {
-  if (!(step2 > 0)) {
+function decimals(step) {
+  if (!(step > 0)) {
     return 0;
   }
-  const power = Math.floor(Math.log10(step2));
-  const half = Math.abs(step2 / 10 ** power - 2.5) < 1e-3 ? 1 : 0;
+  const power = Math.floor(Math.log10(step));
+  const half = Math.abs(step / 10 ** power - 2.5) < 1e-3 ? 1 : 0;
   return Math.min(Math.max(-power + half, 0), 6);
 }
 function scale(value) {
-  const step2 = niceUp(value / 3);
-  return { step: step2, steps: step2 ? Math.max(Math.ceil(value / step2 - 1e-9), 2) : 2 };
+  const step = niceUp(value / 3);
+  return { step, steps: step ? Math.max(Math.ceil(value / step - 1e-9), 2) : 2 };
 }
 function twoSided(top, bottom) {
   if (!(bottom > 0)) {
     return { ...scale(top), below: 0 };
   }
-  const step2 = niceUp((top + bottom) / 3);
-  const above = top > 0 ? Math.ceil(top / step2 - 1e-9) : 0;
-  const below = Math.max(Math.ceil(bottom / step2 - 1e-9), 1);
-  return { step: step2, steps: Math.max(above + below, 2), below };
+  const step = niceUp((top + bottom) / 3);
+  const above = top > 0 ? Math.ceil(top / step - 1e-9) : 0;
+  const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
+  return { step, steps: Math.max(above + below, 2), below };
 }
 
-// src/price-types.ts
-var PRICE_PARTS = [
-  "show_toggle",
-  "show_current",
-  "show_split",
-  "show_chart",
-  "show_match",
-  "show_tiles",
-  "show_prediction",
-  "show_price_legend"
-];
-var COLOR_BY = ["elements", "thresholds"];
-var SCOPES = ["all", "changing"];
-var PREDICTION_STARTS = ["known_end", "now", "chart_end"];
-var DEFAULT_HOURS_PAST = 6;
-function showsCharts(config) {
-  return showsPart(config, "show_chart") || showsPart(config, "show_prediction");
+// src/actions.ts
+var HOLD_MS = 500;
+var DOUBLE_TAP_MS = 250;
+function hasAction(action) {
+  return action !== void 0 && action.action !== "none";
 }
-function predictionStart(config) {
-  const start = config.prediction_start ?? "chart_end";
-  return start === "chart_end" && !showsPart(config, "show_chart") ? "known_end" : start;
+function isTappable(config) {
+  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
 }
-function splitsBars(config) {
-  return config?.color_by !== "thresholds" || Boolean(config.split_thresholds);
-}
-function showsSplit(config) {
-  return showsPart(config, "show_split") && (!showsCharts(config) || splitsBars(config));
-}
-function showsPart(config, part) {
-  return config?.[part] ?? true;
-}
-
-// src/price-editor.ts
-var DEFAULTS2 = {
-  ...Object.fromEntries(PRICE_PARTS.map((part) => [part, true])),
-  hours_past: DEFAULT_HOURS_PAST,
-  scope: "all",
-  color_by: "elements",
-  split_thresholds: false,
-  grey_others: false,
-  show_known_prices: true
+var GestureDetector = class {
+  constructor(config, fire) {
+    this.config = config;
+    this.fire = fire;
+    this.held = false;
+  }
+  pointerDown(event) {
+    this.held = false;
+    clearTimeout(this.holdTimer);
+    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
+      this.holdTimer = setTimeout(() => {
+        this.held = true;
+        this.fire("hold");
+      }, HOLD_MS);
+    }
+  }
+  pointerUp() {
+    clearTimeout(this.holdTimer);
+  }
+  click() {
+    if (this.held) {
+      this.held = false;
+      return;
+    }
+    if (!hasAction(this.config()?.double_tap_action)) {
+      this.fire("tap");
+      return;
+    }
+    if (this.tapTimer !== void 0) {
+      clearTimeout(this.tapTimer);
+      this.tapTimer = void 0;
+      this.fire("double_tap");
+      return;
+    }
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = void 0;
+      this.fire("tap");
+    }, DOUBLE_TAP_MS);
+  }
+  dispose() {
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.tapTimer);
+    this.tapTimer = void 0;
+  }
 };
-function schema2(site, config, text) {
-  const hours = { number: { min: 0, max: 168, step: 1, mode: "box", unit_of_measurement: "h" } };
-  const elements = site?.elements.filter((element) => Boolean(element.income) === sells(site)) ?? [];
-  const moved = elements.filter((element) => site?.items.some((item) => item.element === element.id && item.kind === "sensor"));
-  const changing = config.scope === "changing" && !showsPart(config, "show_toggle") && moved.length > 0;
-  const splits = !site || (changing ? moved : elements).length > 1;
-  const charts = showsCharts(config);
-  const offered = (part) => part === "show_split" ? splits && (!charts || splitsBars(config)) : part === "show_price_legend" ? charts : true;
-  return [
-    { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
-    { name: "title", selector: { text: {} } },
-    {
-      name: "parts",
-      type: "expandable",
-      flatten: true,
-      title: text("editor.parts"),
-      schema: PRICE_PARTS.filter(offered).map((name) => ({ name, selector: { boolean: {} } }))
-    },
-    {
-      name: "scope",
-      selector: { select: { mode: "dropdown", options: SCOPES.map((value) => ({ value, label: text(`editor.scope_${value}`) })) } }
-    },
-    ...showsPart(config, "show_chart") || showsPart(config, "show_match") ? [
-      { name: "hours_past", selector: hours },
-      { name: "hours_future", selector: hours }
-    ] : [],
-    ...showsPart(config, "show_prediction") ? [
-      {
-        name: "prediction_start",
-        selector: {
-          select: {
-            mode: "dropdown",
-            options: PREDICTION_STARTS.filter((value) => value !== "chart_end" || showsPart(config, "show_chart")).map(
-              (value) => ({ value, label: text(`editor.prediction_start_${value}`) })
-            )
-          }
+
+// src/look.ts
+var lookHeader = /* @__PURE__ */ (() => i`
+    .look-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        min-width: 0;
+    }
+
+    .look-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 20px;
+        line-height: 24px;
+        font-weight: 400;
+        color: var(--primary-text-color);
+    }
+
+    /* Flex boxes without a line height: an inline icon's line box sits it below the disc's centre. */
+    .look-disc {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--look-state, var(--secondary-text-color)) 16%, transparent);
+        color: var(--look-state, var(--state-icon-color, var(--secondary-text-color)));
+        --mdc-icon-size: 20px;
+    }
+
+    .look-disc ha-icon {
+        display: flex;
+    }
+
+    /* The title's 24 px line ends 4 px above the row's end, so this line starts 2 px under it. */
+    .look-sub {
+        flex: none;
+        min-width: 0;
+        margin-top: -2px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--secondary-text-color);
+    }
+
+    /* Indented to the title: the disc and the gap. */
+    .look-header:has(.look-disc) + .look-sub {
+        padding-inline-start: 40px;
+    }
+`)();
+var lookScroll = /* @__PURE__ */ (() => i`
+    .look-scroll {
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        scrollbar-color: auto;
+        --look-before-bar: max(6px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
+        padding-inline-end: var(--look-before-bar);
+    }
+
+    .look-scroll::-webkit-scrollbar {
+        width: 4px;
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+    }
+
+    .look-scroll::-webkit-scrollbar-thumb:hover {
+        background: var(--secondary-text-color);
+    }
+
+    /* While a fold slides, set by the card on an ancestor, the thumb would change size on every frame. */
+    .look-sliding .look-scroll::-webkit-scrollbar-thumb {
+        background: transparent;
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .look-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--secondary-text-color) 45%, transparent) transparent;
         }
-      },
-      ...predictionStart(config) === "now" ? [{ name: "show_known_prices", selector: { boolean: {} } }] : [],
-      { name: "prediction_days", selector: { number: { min: 1, max: 31, step: 1, mode: "box" } } }
-    ] : [],
-    ...charts ? [
-      {
-        name: "price_soft_max",
-        selector: { number: { min: 0, step: "any", mode: "box", unit_of_measurement: site?.price_unit } }
-      }
-    ] : [],
-    {
-      name: "color_by",
-      selector: {
-        select: { mode: "dropdown", options: COLOR_BY.map((value) => ({ value, label: text(`editor.color_by_${value}`) })) }
-      }
-    },
-    ...config.color_by === "thresholds" ? [
-      {
-        name: "thresholds",
-        selector: {
-          object: {
-            multiple: true,
-            label_field: "value",
-            fields: {
-              value: {
-                label: text("editor.threshold_value"),
-                required: true,
-                selector: { number: { step: "any", mode: "box" } }
-              },
-              color: { label: text("editor.threshold_color"), required: true, selector: { ui_color: {} } }
-            }
-          }
-        }
-      },
-      ...elements.length > 1 ? [
-        {
-          name: "threshold_element",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: elements.map((element) => ({ value: element.id, label: element.name }))
-            }
-          }
-        }
-      ] : [],
-      ...splits && charts ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
-      ...splits && charts && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
-    ] : elements.length && charts ? [
-      {
-        // Not flattened, so the colours are an object by the elements' ids.
-        name: "colors",
-        type: "expandable",
-        title: text("editor.colors"),
-        schema: elements.map((element) => ({
-          name: element.id,
-          label: element.name,
-          selector: {
-            ui_color: {
-              default_color: element.income ? INCOME_COLOR_NAME : ELEMENT_COLOR_NAMES[colorPlace(site, element) % ELEMENT_COLOR_NAMES.length]
-            }
-          }
-        }))
-      }
-    ] : [],
-    ...rowStepSchema(config, text)
-  ];
+    }
+`)();
+function markBar(host, scroller) {
+  host.style.setProperty("--look-bar", `${scroller ? scroller.offsetWidth - scroller.clientWidth : 0}px`);
 }
-var UtilityPriceCardEditor = class extends i4 {
+var lookLine = /* @__PURE__ */ (() => i`
+    .look-line {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        box-sizing: border-box;
+        height: 56px;
+        padding: 12px;
+    }
+
+    /* A line inside a card of 56 px, rather than the card itself, has what the card's border leaves, or it runs past the
+       card's inside and its content sits below the middle. */
+    .look-line.look-line-inset {
+        height: calc(56px - 2 * var(--ha-card-border-width, 1px));
+    }
+
+    .look-line-main {
+        flex: 0 1 auto;
+        min-width: 0;
+        font-size: 16px;
+        line-height: 24px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Its basis is 0, so the main text has the first claim on the room. The words and the icons lie in one cell, the
+       hidden one keeping its width, so each can be measured whichever is shown. */
+    .look-line-rest {
+        flex: 1 1 0;
+        min-width: 0;
+        display: grid;
+        justify-items: end;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--secondary-text-color);
+    }
+
+    .look-rest-long,
+    .look-rest-short {
+        grid-area: 1 / 1;
+        max-width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .look-rest-short {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-long,
+    .look-fit-none .look-rest-long {
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-short {
+        visibility: visible;
+    }
+
+    .look-rest-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-item ha-icon {
+        display: flex;
+    }
+
+    /* A part that is only an icon, in the words before the rest. */
+    .look-rest-icon {
+        display: inline-flex;
+        vertical-align: -3px;
+        margin-inline-end: 6px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-short .look-rest-icon {
+        margin-inline-end: 0;
+    }
+
+    /* Hidden but still laid out, out of the flow at the row's end, so measureLine() can read the room it needs. */
+    .look-line-iconic .look-line-label {
+        position: absolute;
+        inset-inline-end: 0;
+        visibility: hidden;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+`)();
+function lineRest(parts, fit) {
+  const icon = (part) => {
+    const title = part.title ?? part.long ?? "";
+    return b2`<ha-icon
+            class="look-rest-icon ${part.tone ?? ""}"
+            icon=${part.icon ?? ""}
+            title=${title}
+            aria-label=${title}
+        ></ha-icon>`;
+  };
+  const worded = parts.filter((part) => part.long);
+  return b2`<span class="look-line-rest">
+        <span class="look-rest-long" aria-hidden=${fit.rest === "words" ? "false" : "true"}
+            >${parts.filter((part) => !part.long && part.icon).map(icon)}${worded.map(
+    (part, index) => b2`${index ? " \xB7 " : ""}<span class=${part.tone ?? ""} title=${part.title ?? A}>${part.long}</span>`
+  )}</span
+        >
+        <span class="look-rest-short" aria-hidden=${fit.rest === "icons" ? "false" : "true"}>
+            ${parts.filter((part) => part.icon && !part.minor).map(
+    (part) => part.long || part.short !== void 0 ? b2`<span
+                              class="look-rest-item ${part.tone ?? ""}"
+                              title=${part.title ?? part.long ?? ""}
+                              aria-label=${part.title ?? part.long ?? ""}
+                              ><ha-icon icon=${part.icon}></ha-icon>${part.short ?? A}</span
+                          >` : icon(part)
+  )}
+        </span>
+    </span>`;
+}
+var SLACK_PX = 0.01;
+var LABEL_ROOM_PX = 24;
+function measureLine(root, drawn) {
+  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
+  const empty = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
+  const main = root.querySelector(".look-line-main");
+  const text = root.querySelector(".look-line-label");
+  let label = true;
+  if (text && main) {
+    if (drawn.label) {
+      label = !cut(main);
+    } else {
+      const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
+      label = !cut(main) && free >= text.offsetWidth + LABEL_ROOM_PX;
+    }
+  }
+  const long = root.querySelector(".look-rest-long");
+  const short = root.querySelector(".look-rest-short");
+  const rest = empty(long) || !cut(long) ? "words" : !empty(short) && !cut(short) ? "icons" : "none";
+  return { rest, label };
+}
+var lookPlot = /* @__PURE__ */ (() => i`
+    .look-plot {
+        position: relative;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid var(--plot-border, color-mix(in srgb, var(--secondary-text-color) 22%, transparent));
+        border-radius: var(--plot-radius, 7px);
+        background: var(--plot-ground, color-mix(in srgb, var(--secondary-text-color) 6%, transparent));
+    }
+
+    .look-plate {
+        position: absolute;
+        padding: 0 3px;
+        border-radius: 3px;
+        font-size: 10.5px;
+        line-height: 15px;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--card-background-color, #fff) 85%, transparent);
+        pointer-events: none;
+    }
+
+    .look-plate.look-legend {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 5px;
+        font-size: 11px;
+        line-height: 18px;
+    }
+
+    .look-axis-in {
+        position: absolute;
+        inset: auto 3px 3px;
+        height: 15px;
+        pointer-events: none;
+    }
+
+    .look-axis-in > .look-plate {
+        bottom: 0;
+        transform: translateX(-50%);
+    }
+
+    .look-axis-in > .look-plate:first-child {
+        transform: none;
+    }
+
+    .look-axis-in > .look-plate:last-child {
+        transform: translateX(-100%);
+    }
+`)();
+var lookTip = /* @__PURE__ */ (() => i`
+    .look-tip {
+        position: absolute;
+        z-index: 2;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+
+    .look-tip[hidden] {
+        display: none;
+    }
+`)();
+var DIALOG_MIN_PX = 320;
+var DIALOG_EDGE_PX = 8;
+var lookDialog = /* @__PURE__ */ (() => i`
+    .look-dialog {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        flex-direction: column;
+        max-height: min(70vh, 480px);
+        border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
+        border-radius: var(--ha-card-border-radius, 12px);
+        background:
+            linear-gradient(
+                var(--ha-card-background, var(--card-background-color, #fff)),
+                var(--ha-card-background, var(--card-background-color, #fff))
+            ),
+            var(--primary-background-color, #fff);
+        color: var(--primary-text-color);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        animation: look-dialog-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    .look-dialog[open] {
+        display: flex;
+    }
+
+    .look-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.2);
+    }
+
+    @keyframes look-dialog-in {
+        from {
+            opacity: 0;
+            transform: scale(0.97);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .look-dialog {
+            animation: none;
+        }
+    }
+`)();
+function placeDialog(dialog, line2) {
+  const box = line2.getBoundingClientRect();
+  const width = Math.min(Math.max(box.width, DIALOG_MIN_PX), window.innerWidth - 2 * DIALOG_EDGE_PX);
+  dialog.style.width = `${width}px`;
+  dialog.style.left = `${Math.min(Math.max(box.left, DIALOG_EDGE_PX), window.innerWidth - width - DIALOG_EDGE_PX)}px`;
+  const height = dialog.offsetHeight;
+  const top = box.top + height <= window.innerHeight - DIALOG_EDGE_PX ? box.top : box.bottom - height;
+  dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
+}
+
+// src/site-card.ts
+var NARROW_PX = 400;
+var SEGMENT = { icon: 20, padding: 12, bold: 1.04 };
+var OWN_OPTIONS = ["layout", "rows", "height", "grid_options", "layout_options"];
+async function firstSite(hass) {
+  try {
+    const entries = await hass?.callWS?.({ type: "config_entries/get", domain: DOMAIN });
+    return entries?.length ? { site: entries[0].entry_id } : {};
+  } catch {
+    return {};
+  }
+}
+var SiteCard = class extends i4 {
   constructor() {
     super(...arguments);
-    this.config = { type: "custom:utility-price-card" };
+    this.narrow = false;
+    this.segmentsShow = "both";
+    this.lineFit = { rest: "words", label: true };
+    this.headroom = 0;
+    this.reaches = false;
+    /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
+    this.reads = 0;
+    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
+    this.gestures = /* @__PURE__ */ new Map();
+    this.touched = (event) => {
+      const own = (target) => target instanceof Element && target.matches(".frame") && this.renderRoot.contains(target);
+      if (!event.composedPath().some(own)) {
+        this.touchedElsewhere();
+      }
+    };
+    this.openDialog = () => {
+      const dialog = this.renderRoot.querySelector("dialog");
+      const line2 = this.renderRoot.querySelector("ha-card");
+      if (!dialog || !line2 || dialog.open || !this.config) {
+        return;
+      }
+      const inner = document.createElement(this.localName);
+      const full = Object.fromEntries(Object.entries(this.config).filter(([key]) => !OWN_OPTIONS.includes(key)));
+      inner.setConfig(full);
+      inner.adopt(this);
+      inner.hass = this.hass;
+      inner.toggleAttribute("in-dialog", true);
+      this.inner = inner;
+      dialog.replaceChildren(inner);
+      dialog.showModal();
+      placeDialog(dialog, line2);
+      void inner.updateComplete.then(() => dialog.open && placeDialog(dialog, line2));
+      window.addEventListener("resize", this.place);
+      window.addEventListener("scroll", this.place, true);
+    };
+    this.place = () => {
+      const dialog = this.renderRoot.querySelector("dialog");
+      const line2 = this.renderRoot.querySelector("ha-card");
+      if (dialog?.open && line2) {
+        placeDialog(dialog, line2);
+      }
+    };
+    this.dialogClosed = () => {
+      this.stopFollowing();
+      this.renderRoot.querySelector("dialog")?.replaceChildren();
+      this.inner = void 0;
+      this.renderRoot.querySelector(".look-line")?.focus();
+    };
+    /** A tap on the backdrop, outside the dialog's box, closes it. */
+    this.dialogClick = (event) => {
+      const dialog = event.currentTarget;
+      const box = dialog.getBoundingClientRect();
+      const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+      if (event.target === dialog && outside) {
+        dialog.close();
+      }
+    };
   }
-  setConfig(config) {
-    this.config = { ...config };
-  }
-  willUpdate(changed) {
-    if (changed.has("config") || changed.has("hass")) {
-      this.readSite();
+  connectedCallback() {
+    super.connectedCallback();
+    document.addEventListener("pointerdown", this.touched);
+    if (this.hasUpdated) {
+      void this.read();
+      this.requestUpdate();
     }
   }
-  render() {
-    if (!this.hass) {
-      return A;
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    document.removeEventListener("pointerdown", this.touched);
+    this.stopFollowing();
+    this.resizes?.disconnect();
+    this.observed = void 0;
+    for (const gestures of this.gestures.values()) {
+      gestures.dispose();
     }
-    return b2`
-            <ha-form
-                .hass=${this.hass}
-                .data=${{ ...DEFAULTS2, ...rowStepData(this.config), prediction_start: predictionStart(this.config) }}
-                .schema=${schema2(this.site, this.config, (key) => this.text(key))}
-                .computeLabel=${(entry) => entry.label ?? this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
+    this.gestures.clear();
   }
-  /** The site's elements, for the list of their colours. */
-  readSite() {
-    const entry = this.config.site;
-    if (!this.hass?.callWS || entry === this.asked) {
+  /** Home Assistant hands over a new `hass` on every state change, none of which the card reads. */
+  shouldUpdate(changed) {
+    if (changed.size > 1 || !changed.has("hass")) {
+      return true;
+    }
+    const before = changed.get("hass");
+    return !before || this.language(before) !== this.language() || before.config?.time_zone !== this.hass?.config?.time_zone || before.entities !== this.hass?.entities;
+  }
+  updated(changed) {
+    if (this.inner && changed.has("hass")) {
+      this.inner.hass = this.hass;
+    }
+    const card = this.renderRoot.querySelector("ha-card");
+    if (card && this.isConnected && card !== this.observed) {
+      this.resizes?.disconnect();
+      this.resizes?.observe(card, { box: "border-box" });
+      this.observed = card;
+    }
+    markBar(this, this.renderRoot.querySelector(".look-scroll"));
+    this.measure();
+  }
+  // ---- Settings ----
+  fail(key, options) {
+    throw new Error(translate(browserLanguage(), `common.${key}`).replace("{options}", options?.join(", ") ?? ""));
+  }
+  /** The checks both cards have. `least` is the fewest rows the card can be held to by its own options. */
+  checkShared(config, layouts, removed, least) {
+    const gone = [...removed.filter((name) => name in config), ...removedOptions(config)];
+    if (gone.length) {
+      this.fail("removed_options", gone);
+    }
+    if (config.layout != null && !layouts.includes(config.layout)) {
+      this.fail("invalid_option", ["layout"]);
+    }
+    if (!validRows(config, least) || !validHeight(config, least) || !validListRows(config)) {
+      this.fail("invalid_size", [String(least)]);
+    }
+    if (!validChartRows(config.chart_rows, CHART_ROWS)) {
+      this.fail("invalid_option", ["chart_rows"]);
+    }
+  }
+  isLine() {
+    return this.config?.layout === "line";
+  }
+  // ---- Height ----
+  /** In units of 50 px, for a masonry view. */
+  getCardSize() {
+    const config = this.config;
+    const rows = config && gridRows(config);
+    return Math.ceil((this.isLine() ? 56 : rows ? rows * 64 - 8 : this.ownHeight()) / 50);
+  }
+  /** Left to itself the card has rows by what its site is made of, so it asks for none, which fits the cell to it. */
+  getGridOptions() {
+    const columns = { columns: 12, min_columns: this.leastColumns() };
+    if (this.isLine()) {
+      return { ...columns, rows: 1, min_rows: 1, max_rows: 1 };
+    }
+    const rows = this.config && gridRows(this.config);
+    return { ...columns, ...rows ? { rows } : {}, min_rows: rowsFor(this.leastHeight()) };
+  }
+  leastColumns() {
+    return 12;
+  }
+  /** Whether the card's height is set from outside: rows of the layout tab, or its own `rows` or `height`. */
+  held() {
+    return !this.isLine() && heightStyle(this.config ?? {}, this.layout) !== "";
+  }
+  /** The card around its content, or around a message in its place, which leaves the height as it is. */
+  card(content, message) {
+    const line2 = this.isLine();
+    const height = line2 ? "height: 56px" : heightStyle(this.config ?? {}, this.layout) || `height: ${wholeRowsFor(this.ownHeight())}px`;
+    return b2`<ha-card class="${this.narrow ? "narrow" : ""} ${line2 ? "line" : ""} ${this.held() ? "held" : ""}" style=${height}>
+            ${message ? b2`<div class="message">${this.text(`common.${message}`)}</div>` : content}
+        </ha-card>`;
+  }
+  // ---- Parts ----
+  /** The site's name unless the card has a title of its own. One of spaces is none. */
+  heading() {
+    return (this.config?.title || this.site?.name || "").trim();
+  }
+  icon() {
+    return this.config?.icon || (ICONS[this.site?.utility ?? ""] ?? ICONS.other);
+  }
+  head(aside) {
+    const title = this.heading();
+    return b2`<div class="look-header">
+            <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
+            <span class="look-title" title=${title || A}>${title}</span>${aside}
+        </div>`;
+  }
+  /** The control that chooses what the whole card shows. Without options yet, its frame alone. */
+  segments(options, chosen, pick) {
+    return b2`<div class="segments ${this.segmentsShow}" role="group">
+            ${options.map(
+      ({ value, name, icon }) => b2`<button
+                        type="button"
+                        class="segment ${value === chosen ? "on" : ""}"
+                        aria-pressed=${value === chosen}
+                        aria-label=${name}
+                        title=${this.segmentsShow === "icons" ? name : A}
+                        @click=${() => pick(value)}
+                    >
+                        ${this.segmentsShow === "names" ? A : b2`<ha-icon .icon=${icon}></ha-icon>`}
+                        <span class="segment-name">${name}</span>
+                    </button>`
+    )}
+        </div>`;
+  }
+  // ---- The line and its dialog ----
+  /** The card in one row, which opens the whole card in a dialog. */
+  line(main, rest) {
+    const title = this.heading();
+    return b2`<div
+                class="look-line look-line-inset tap look-fit-${this.lineFit.rest}"
+                role="button"
+                tabindex="0"
+                aria-haspopup="dialog"
+                title=${title || A}
+                @click=${this.openDialog}
+                @keydown=${(event) => this.pressed(event, this.openDialog)}
+            >
+                <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
+                <span class="look-line-main">${main}</span>
+                ${lineRest(rest, this.lineFit)}
+            </div>
+            <dialog class="look-dialog" aria-label=${title || A} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>`;
+  }
+  stopFollowing() {
+    window.removeEventListener("resize", this.place);
+    window.removeEventListener("scroll", this.place, true);
+  }
+  pressed(event, act) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      act();
+    }
+  }
+  // ---- Tap, hold and double tap ----
+  /** The site's own sensor with a translation key. None for one that is disabled, which the frontend doesn't list. */
+  sensor(key) {
+    const { entities, devices } = this.hass ?? {};
+    const entry = this.config?.site;
+    return Object.values(entities ?? {}).find(
+      (entity) => entity?.platform === DOMAIN && entity.translation_key === key && devices?.[entity.device_id ?? ""]?.config_entries.includes(entry ?? "")
+    )?.entity_id;
+  }
+  /** A figure that stands for a sensor, which takes the gestures, or the figure alone when there is nothing to open. */
+  tappable(entity, content, part = "", title) {
+    if (!entity || !isTappable(this.config ?? {})) {
+      return b2`<span class=${part} title=${title ?? A}>${content}</span>`;
+    }
+    const gestures = this.gesturesFor(entity);
+    return b2`<span
+            class="${part} tap"
+            role="button"
+            tabindex="0"
+            title=${title ?? A}
+            @pointerdown=${(event) => gestures.pointerDown(event)}
+            @pointerup=${() => gestures.pointerUp()}
+            @pointercancel=${() => gestures.pointerUp()}
+            @pointerleave=${() => gestures.pointerUp()}
+            @click=${() => gestures.click()}
+            @keydown=${(event) => this.pressed(event, () => gestures.click())}
+            >${content}</span
+        >`;
+  }
+  gesturesFor(entity) {
+    let detector = this.gestures.get(entity);
+    if (!detector) {
+      detector = new GestureDetector(
+        () => this.config,
+        (gesture) => this.act(entity, gesture)
+      );
+      this.gestures.set(entity, detector);
+    }
+    return detector;
+  }
+  act(entity, gesture) {
+    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
+    this.dispatchEvent(
+      new CustomEvent("hass-action", {
+        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
+        bubbles: true,
+        composed: true
+      })
+    );
+  }
+  // ---- Measuring ----
+  /**
+   * Places what whole rows leave over when there is no chart to take it: around the bill's lines, then in the gaps, and
+   * the rest above and below the parts. `content` is what the parts take.
+   */
+  spread(content, lines, count = 0) {
+    const card = this.renderRoot.querySelector("ha-card");
+    if (!card) {
       return;
     }
-    this.asked = entry;
-    this.site = void 0;
-    if (!entry) {
+    const parts = [...card.children].filter((part) => !part.classList.contains("look-sub"));
+    const charted = this.isLine() || card.querySelector(".chart") !== null;
+    const { line: line2, gap } = spread(charted ? 0 : card.offsetHeight - content, count, parts.length - 1);
+    card.style.setProperty("--gap-grows", `${gap}px`);
+    if (line2) {
+      lines?.style.setProperty("--tight", `${-line2}px`);
+    }
+  }
+  /**
+   * What follows the card's size: its padding, and how the segments, the line and the legend fit. Measured in the
+   * observer and after a render, not in the next frame, so a resized card is never painted half settled.
+   */
+  measure() {
+    const card = this.renderRoot.querySelector("ha-card");
+    if (!card?.offsetWidth) {
       return;
     }
-    this.hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }).then((site) => {
-      if (this.asked === entry) {
-        this.site = site;
+    this.narrow = card.offsetWidth < NARROW_PX;
+    const names = [...card.querySelectorAll(".segment-name")].map((name) => name.scrollWidth);
+    if (names.length) {
+      const room = card.querySelector(".segments").clientWidth / names.length - SEGMENT.padding;
+      const widest = Math.max(...names) * SEGMENT.bold;
+      this.segmentsShow = widest + SEGMENT.icon <= room ? "both" : widest <= room ? "names" : "icons";
+    }
+    if (this.isLine() && card.querySelector(".look-line")) {
+      const fit = measureLine(card, this.lineFit);
+      if (fit.rest !== this.lineFit.rest) {
+        this.lineFit = fit;
       }
-    }).catch(() => {
-    });
+    }
+    const legend = card.querySelector(".look-legend");
+    const scale2 = card.getBoundingClientRect().width / card.offsetWidth;
+    const { share, reaches } = fitLegend(legend, legend?.closest(".look-plot") ?? null, scale2, true);
+    this.headroom = share;
+    this.reaches = reaches;
   }
-  valueChanged(event) {
-    const config = tidyRowStep(event.detail.value);
-    if (config.site !== this.config.site) {
-      delete config.colors;
-      delete config.threshold_element;
-    }
-    for (const key of ["title", "site", "threshold_element"]) {
-      if (!config[key]) {
-        delete config[key];
-      }
-    }
-    if (!config.thresholds?.length) {
-      delete config.thresholds;
-    }
-    if (typeof config.hours_future !== "number") {
-      delete config.hours_future;
-    }
-    const unset = { ...config, prediction_start: void 0 };
-    const untouched = !this.config.prediction_start && config.prediction_start === predictionStart(this.config);
-    if (untouched || predictionStart(config) === predictionStart(unset)) {
-      delete config.prediction_start;
-    }
-    if (!(Number(config.prediction_days) > 0)) {
-      delete config.prediction_days;
-    }
-    if (!(Number(config.price_soft_max) > 0)) {
-      delete config.price_soft_max;
-    }
-    const colors = Object.entries(config.colors ?? {}).filter(([, color]) => color && color !== "default");
-    if (colors.length) {
-      config.colors = Object.fromEntries(colors);
-    } else {
-      delete config.colors;
-    }
-    for (const [key, value] of Object.entries(DEFAULTS2)) {
-      if (config[key] === value || config[key] === void 0 || config[key] === null) {
-        delete config[key];
-      }
-    }
-    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+  // ---- Texts ----
+  money(value, digits = 2) {
+    return new Intl.NumberFormat(this.language(), {
+      style: "currency",
+      currency: this.site.currency,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    }).format(value);
+  }
+  number(value, digits, most = digits) {
+    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
+  }
+  format(at, options) {
+    return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+  }
+  /** Home Assistant's own zone, which the integration's periods and the recorder's days are counted in. */
+  zone() {
+    return this.hass?.config?.time_zone;
+  }
+  language(hass = this.hass) {
+    return hass?.locale?.language ?? hass?.language ?? browserLanguage();
   }
   text(key) {
     return translate(this.language(), key);
   }
-  helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
-  }
-  language() {
-    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-  }
 };
 __decorateClass([
   n4({ attribute: false })
-], UtilityPriceCardEditor.prototype, "hass", 2);
+], SiteCard.prototype, "hass", 2);
+__decorateClass([
+  n4({ attribute: false })
+], SiteCard.prototype, "layout", 2);
 __decorateClass([
   r5()
-], UtilityPriceCardEditor.prototype, "config", 2);
+], SiteCard.prototype, "config", 2);
 __decorateClass([
   r5()
-], UtilityPriceCardEditor.prototype, "site", 2);
-if (!customElements.get("utility-price-card-editor")) {
-  customElements.define("utility-price-card-editor", UtilityPriceCardEditor);
-}
+], SiteCard.prototype, "site", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "failed", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "narrow", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "segmentsShow", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "lineFit", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "headroom", 2);
+__decorateClass([
+  r5()
+], SiteCard.prototype, "reaches", 2);
+
+// src/styles.ts
+var cardStyles = [
+  lookHeader,
+  lookScroll,
+  lookLine,
+  lookPlot,
+  lookTip,
+  lookDialog,
+  fadeStyles,
+  plotStyles,
+  i`
+        :host {
+            display: block;
+            --plot-grid: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+            --utility-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+            --utility-track: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+            --utility-lit: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            --utility-slide: 0.6s ease-out;
+        }
+        ha-card {
+            display: flex;
+            flex-direction: column;
+            gap: calc(${PART_GAP}px + var(--gap-grows, 0px));
+            justify-content: safe center;
+            box-sizing: border-box;
+            position: relative;
+            padding: 16px;
+            overflow: hidden;
+            transition: none;
+        }
+        ha-card.narrow {
+            padding: 12px;
+        }
+        ha-card.narrow > * {
+            --look-pad: 12px;
+        }
+        ha-card.line {
+            padding: 0;
+            gap: 0;
+        }
+        ha-card > * {
+            flex: none;
+        }
+        /* The line under the title is a part of the header, so it takes the gap back. */
+        .look-header:has(.look-disc) + .look-sub {
+            margin-top: calc(-${PART_GAP + 2}px - var(--gap-grows, 0px));
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        b {
+            font-weight: 500;
+            color: var(--primary-text-color);
+        }
+        .message {
+            font-size: 13px;
+            color: var(--secondary-text-color);
+        }
+        ha-card.line > .message {
+            padding: 16px 12px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        button {
+            font: inherit;
+            color: inherit;
+            background: none;
+            border: 0;
+            padding: 0;
+            cursor: pointer;
+        }
+        button:disabled {
+            cursor: default;
+        }
+        .tap {
+            cursor: pointer;
+            border-radius: 4px;
+        }
+        .tap:focus-visible,
+        .arrow:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 1px;
+        }
+        .look-line.tap:focus-visible {
+            outline-offset: -2px;
+            border-radius: calc(var(--ha-card-border-radius, 12px) - 1px);
+        }
+        .big {
+            flex: none;
+            font-size: 24px;
+            line-height: 30px;
+            font-weight: 500;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            color: var(--primary-text-color);
+        }
+        .big small {
+            font-size: 13px;
+            font-weight: 400;
+            color: var(--secondary-text-color);
+        }
+        .segments {
+            display: flex;
+            height: 28px;
+            box-sizing: border-box;
+            border: 1px solid var(--divider-color);
+            border-radius: 14px;
+            overflow: hidden;
+        }
+        .segment {
+            flex: 1 1 0;
+            min-width: 0;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 0 4px;
+            font-size: 12px;
+            line-height: 16px;
+            white-space: nowrap;
+            color: var(--secondary-text-color);
+            --mdc-icon-size: 16px;
+        }
+        .segment ha-icon,
+        .arrow ha-icon {
+            display: flex;
+        }
+        .segment.on {
+            color: var(--primary-color);
+            font-weight: 500;
+            background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+        }
+        /* Out of the flow, but still laid out, so its width can be measured. */
+        .segments.icons .segment-name {
+            position: absolute;
+            visibility: hidden;
+        }
+        /* Inside the control, which clips. An outer ring would lose its sides. */
+        .segment:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: -2px;
+            border-radius: 14px;
+        }
+        /* What an empty chart says in the middle of its plot. */
+        .empty {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 16px;
+            font-size: 13px;
+            text-align: center;
+            color: var(--secondary-text-color);
+        }
+        .arrow {
+            flex: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            color: var(--secondary-text-color);
+            --mdc-icon-size: 20px;
+        }
+        .arrow:disabled {
+            opacity: 0.3;
+        }
+        @media (hover: hover) {
+            .segment:not(.on):hover {
+                color: var(--primary-text-color);
+            }
+            .tap:not(.look-line):hover {
+                background: var(--utility-lit);
+            }
+            .arrow:not(:disabled):hover {
+                color: var(--primary-text-color);
+                background: var(--utility-lit);
+            }
+        }
+        /* As high as the window lets it be, as a whole card is mostly charts, which are no use cut. */
+        .look-dialog {
+            padding: 0;
+            max-height: calc(100dvh - 16px);
+            overflow: auto;
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--secondary-text-color) 40%, transparent) transparent;
+        }
+        /* The whole card in the dialog draws no frame of its own, as the dialog is its card. Set on the card, not on the
+           dialog, whose own background reads the same variable. */
+        :host([in-dialog]) ha-card {
+            --ha-card-border-width: 0;
+            --ha-card-box-shadow: none;
+            --ha-card-background: transparent;
+        }
+    `
+];
 
 // src/prices.ts
 var HOUR_MS3 = 36e5;
@@ -2318,7 +3496,7 @@ function readPrices(site, rows, colors = {}) {
   const selling = sells(site);
   const elements = site.elements.filter((element) => Boolean(element.income) === selling);
   const slots = (from) => from.map(([start, end, prices]) => {
-    const whole = selling ? elements.reduce((sum, element) => sum + (prices[element.id] ?? 0), 0) : prices.total;
+    const whole = selling ? elements.reduce((sum2, element) => sum2 + (prices[element.id] ?? 0), 0) : prices.total;
     return { start: Date.parse(start), end: Date.parse(end), total: whole, whole, prices };
   });
   const known = slots(rows.known);
@@ -2336,14 +3514,14 @@ function readPrices(site, rows, colors = {}) {
     known,
     ahead,
     // What was predicted is the total, which on a site that sells isn't what is shown.
-    predicted: selling ? [] : rows.predicted.map(([start, end, total]) => ({ start: Date.parse(start), end: Date.parse(end), total }))
+    predicted: selling ? [] : rows.predicted.map(([start, end, total2]) => ({ start: Date.parse(start), end: Date.parse(end), total: total2 }))
   };
 }
 function hasBoth(prices) {
   return prices.parts.some((part) => part.moves) && prices.parts.some((part) => !part.moves);
 }
 function changingOnly(prices) {
-  const rest = (slot) => prices.parts.filter((part) => !part.moves).reduce((sum, part) => sum + (slot?.prices[part.id] ?? 0), 0);
+  const rest = (slot) => prices.parts.filter((part) => !part.moves).reduce((sum2, part) => sum2 + (slot?.prices[part.id] ?? 0), 0);
   const cut = (slot) => ({ ...slot, total: slot.total - rest(slot) });
   return {
     parts: prices.parts.filter((part) => part.moves),
@@ -2377,18 +3555,18 @@ function matched(prices, from, to) {
 }
 function predictedSlots(prices, from) {
   const movers = prices.parts.filter((part) => part.moves);
-  return matched(prices, from, Infinity).map(({ start, end, total }) => {
+  return matched(prices, from, Infinity).map(({ start, end, total: total2 }) => {
     const slots = within(prices.known, start, end);
-    const difference = total - meanPrice(slots, (slot) => slot.total);
+    const difference = total2 - meanPrice(slots, (slot) => slot.total);
     const shown2 = Object.fromEntries(prices.parts.map((part) => [part.id, meanPrice(slots, (slot) => slot.prices[part.id] ?? 0)]));
     for (const part of movers) {
       shown2[part.id] += difference / movers.length;
     }
-    return { start, end, total, whole: meanPrice(slots, (slot) => slot.whole) + difference, prices: shown2 };
+    return { start, end, total: total2, whole: meanPrice(slots, (slot) => slot.whole) + difference, prices: shown2 };
   });
 }
 function meanMiss(prices, from, to) {
-  let sum = 0;
+  let sum2 = 0;
   let length = 0;
   for (const prediction of matched(prices, from, to)) {
     const slots = within(prices.known, prediction.start, prediction.end).map((slot) => ({
@@ -2397,26 +3575,62 @@ function meanMiss(prices, from, to) {
     }));
     const covered = slots.reduce((all, slot) => all + slot.length, 0);
     const mean = slots.reduce((all, slot) => all + slot.total * slot.length, 0) / covered;
-    sum += Math.abs(prediction.total - mean) * covered;
+    sum2 += Math.abs(prediction.total - mean) * covered;
     length += covered;
   }
-  return length ? sum / length : void 0;
+  return length ? sum2 / length : void 0;
 }
 function meanPrice(slots, price) {
-  const length = slots.reduce((sum, slot) => sum + slot.end - slot.start, 0);
-  return slots.reduce((sum, slot) => sum + price(slot) * (slot.end - slot.start), 0) / length;
+  const length = slots.reduce((sum2, slot) => sum2 + slot.end - slot.start, 0);
+  return slots.reduce((sum2, slot) => sum2 + price(slot) * (slot.end - slot.start), 0) / length;
 }
-function tiles(known, now) {
-  const left = known.filter((slot) => slot.end > now);
-  if (left.length < 2) {
-    return void 0;
+function stretches(slots, length) {
+  const found = {};
+  let last = 0;
+  for (let first = 0; first < slots.length; first++) {
+    last = Math.max(last, first);
+    while (last < slots.length - 1 && slots[last].end - slots[first].start < length && slots[last + 1].start === slots[last].end) {
+      last++;
+    }
+    if (slots[last].end - slots[first].start < length) {
+      continue;
+    }
+    const held = slots.slice(first, last + 1);
+    const stretch = { start: held[0].start, end: slots[last].end, slots: held, mean: meanPrice(held, (slot) => slot.total) };
+    if (!found.cheapest || stretch.mean < found.cheapest.mean - 1e-9) {
+      found.cheapest = stretch;
+    }
+    if (!found.dearest || stretch.mean > found.dearest.mean + 1e-9) {
+      found.dearest = stretch;
+    }
   }
-  return {
-    left,
-    cheapest: left.reduce((best, slot) => slot.total < best.total ? slot : best),
-    dearest: left.reduce((best, slot) => slot.total > best.total ? slot : best),
-    average: meanPrice(left, (slot) => slot.total)
-  };
+  return found;
+}
+function medianPrice(slots, price) {
+  const sorted = [...slots].sort((a3, b3) => price(a3) - price(b3));
+  const half = sorted.reduce((sum2, slot) => sum2 + slot.end - slot.start, 0) / 2;
+  let passed = 0;
+  for (const [index, slot] of sorted.entries()) {
+    passed += slot.end - slot.start;
+    if (Math.abs(passed - half) < 1 && sorted[index + 1]) {
+      return (price(slot) + price(sorted[index + 1])) / 2;
+    }
+    if (passed > half) {
+      return price(slot);
+    }
+  }
+  return NaN;
+}
+var MINUTE_MS = 6e4;
+var STRETCHES = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720];
+function stretchSteps(slots) {
+  if (!slots.length) {
+    return [];
+  }
+  const slot = Math.max(...slots.map((one) => one.end - one.start)) / MINUTE_MS;
+  const room = (slots.at(-1).end - slots[0].start) / MINUTE_MS;
+  const steps = STRETCHES.filter((minutes) => minutes % slot === 0 && minutes <= room);
+  return steps.length ? steps : [slot];
 }
 function sortedThresholds(thresholds) {
   return (thresholds ?? []).filter((threshold) => Number.isFinite(threshold?.value)).sort((a3, b3) => a3.value - b3.value);
@@ -2435,84 +3649,222 @@ function priceDigits(slots) {
   return most < 1 ? 4 : most < 10 ? 3 : 2;
 }
 
+// src/price-editor.ts
+var DEFAULTS2 = {
+  ...Object.fromEntries(PRICE_PARTS.map((part) => [part, showsPart(void 0, part)])),
+  layout: "full",
+  chart_rows: DEFAULT_PRICE_ROWS,
+  prediction_rows: DEFAULT_PREDICTION_ROWS,
+  hours_past: DEFAULT_HOURS_PAST,
+  hours_future: DEFAULT_HOURS_FUTURE,
+  scope: "all",
+  color_by: "elements",
+  split_thresholds: false,
+  grey_others: false,
+  show_known_prices: true
+};
+var UtilityPriceCardEditor = class extends SiteEditor {
+  constructor() {
+    super(...arguments);
+    this.typed = [
+      "title",
+      "chart_rows",
+      "prediction_rows",
+      "hours_past",
+      "hours_future",
+      "prediction_days",
+      "price_soft_max"
+    ];
+  }
+  elements() {
+    const site = this.site;
+    return site?.elements.filter((element) => Boolean(element.income) === sells(site)) ?? [];
+  }
+  /** The parts the settings leave something to show for, in the card's order. */
+  offered() {
+    const { config, site } = this;
+    if (config.layout === "line") {
+      return ["show_cheapest"];
+    }
+    const charts = showsCharts(config);
+    return PRICE_PARTS.filter(
+      (part) => part === "show_split" ? this.splits() && (!charts || splitsBars(config)) : part === "show_price_legend" || part === "show_match" ? charts : part === "show_toggle" ? !site || this.moved().length > 0 && this.moved().length < this.elements().length : part === "show_stepper" ? showsPart(config, "show_cheapest") || showsPart(config, "show_dearest") : true
+    );
+  }
+  moved() {
+    return this.elements().filter((element) => this.site?.items.some((item) => item.element === element.id && item.kind === "sensor"));
+  }
+  /** Whether there is something to split. A card that only ever shows the changing price has nothing when one element makes it. */
+  splits() {
+    const moved = this.moved();
+    const changing = this.config.scope === "changing" && !showsPart(this.config, "show_toggle") && moved.length > 0;
+    return !this.site || (changing ? moved : this.elements()).length > 1;
+  }
+  data() {
+    const { config } = this;
+    return {
+      ...DEFAULTS2,
+      ...config,
+      stretch_minutes: String(config.stretch_minutes ?? DEFAULT_STRETCH),
+      prediction_start: predictionStart(config),
+      shown: this.offered().filter((part) => showsPart(config, part))
+    };
+  }
+  schema(text) {
+    const { config, site } = this;
+    const line2 = config.layout === "line";
+    const elements = this.elements();
+    const charts = !line2 && showsCharts(config);
+    const known = !line2 && showsPart(config, "show_chart");
+    const prediction = !line2 && showsPart(config, "show_prediction");
+    const splits = this.splits();
+    const tiles = !line2 || showsPart(config, "show_cheapest");
+    const lasting = (minutes) => [
+      minutes >= 60 ? text("card.hours").replace("{number}", String(Math.floor(minutes / 60))) : "",
+      minutes % 60 ? text("card.minutes").replace("{number}", String(minutes % 60)) : ""
+    ].filter(Boolean).join(" ");
+    return [
+      layoutField(PRICE_LAYOUTS, text),
+      ...siteFields(),
+      shownField(this.offered(), (part) => text(`editor.${part}`)),
+      dropdown("scope", SCOPES, text),
+      ...known ? [numberField("chart_rows", CHART_ROWS[0], CHART_ROWS.at(-1)), numberField("hours_past", 0, 168, 1, "h")] : [],
+      // The tiles are counted from the same hours, with the chart or without.
+      ...known || tiles ? [numberField("hours_future", 1, 168, 1, "h")] : [],
+      ...tiles && (showsPart(config, "show_cheapest") || showsPart(config, "show_dearest")) ? [
+        {
+          name: "stretch_minutes",
+          required: true,
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: STRETCHES.map((minutes) => ({ value: String(minutes), label: lasting(minutes) }))
+            }
+          }
+        }
+      ] : [],
+      ...prediction ? [
+        numberField("prediction_rows", PREDICTION_ROWS[0], PREDICTION_ROWS.at(-1)),
+        dropdown(
+          "prediction_start",
+          PREDICTION_STARTS.filter((value) => value !== "chart_end" || known),
+          text
+        ),
+        ...predictionStart(config) === "now" ? [{ name: "show_known_prices", selector: { boolean: {} } }] : [],
+        numberField("prediction_days", 1, 31)
+      ] : [],
+      ...charts ? [numberField("price_soft_max", 0, void 0, "any", site?.price_unit)] : [],
+      dropdown("color_by", COLOR_BY, text),
+      ...config.color_by === "thresholds" ? [
+        {
+          name: "thresholds",
+          selector: {
+            object: {
+              multiple: true,
+              label_field: "value",
+              fields: {
+                value: {
+                  label: text("editor.threshold_value"),
+                  required: true,
+                  selector: { number: { step: "any", mode: "box" } }
+                },
+                color: { label: text("editor.threshold_color"), required: true, selector: { ui_color: {} } }
+              }
+            }
+          }
+        },
+        ...elements.length > 1 ? [
+          {
+            name: "threshold_element",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: elements.map((element) => ({ value: element.id, label: element.name }))
+              }
+            }
+          }
+        ] : [],
+        ...splits && charts ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
+        ...splits && charts && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
+      ] : site && elements.length && charts ? [colorFields(site, elements, text)] : [],
+      interactionsSection()
+    ];
+  }
+  configFrom(config) {
+    partsFromTicks(config, this.offered());
+    if (config.site !== this.config.site) {
+      delete config.colors;
+      delete config.threshold_element;
+    }
+    config.stretch_minutes = Number(config.stretch_minutes);
+    for (const key of ["prediction_days", "price_soft_max"]) {
+      if (!(Number(config[key]) > 0)) {
+        delete config[key];
+      }
+    }
+    const after = config;
+    const untouched = !this.config.prediction_start && config.prediction_start === predictionStart(this.config);
+    if (untouched || predictionStart(after) === predictionStart({ ...after, prediction_start: void 0 })) {
+      delete config.prediction_start;
+    }
+    tidy(config, { ...DEFAULTS2, stretch_minutes: DEFAULT_STRETCH });
+    return after;
+  }
+};
+if (!customElements.get("utility-price-card-editor")) {
+  customElements.define("utility-price-card-editor", UtilityPriceCardEditor);
+}
+
 // src/utility-price-card.ts
-var READ_MS = 5 * 6e4;
 var TICK_MS = 6e4;
-var PADDING = 16;
-var GAP = 12;
-var HELD_GAP = 8;
-var HEADER_HEIGHT = 24;
-var TOGGLE_HEIGHT = 28;
-var CURRENT_HEIGHT = 40;
-var SPLIT_HEIGHT = 18;
-var AXIS_HEIGHT = 18;
-var KNOWN_HEIGHT = 135;
-var KNOWN_LEAST = 40;
-var AHEAD_HEIGHT = 105;
-var AHEAD_LEAST = 36;
-var LABEL_HEIGHT = 18;
-var TILES_HEIGHT = 60;
 var DENSE_FROM = 150;
-var UtilityPriceCard = class extends i4 {
+var MINUTE_MS2 = 6e4;
+var BEYOND = 100;
+var DASH = "\u2013";
+var REMOVED_OPTIONS2 = ["show_tiles"];
+var UtilityPriceCard = class extends SiteCard {
   constructor() {
     super(...arguments);
     this.now = Date.now();
-    this.filled = 0;
-    this.topped = false;
-    this.headroom = 0;
     this.asked = 0;
-    /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
-    this.reads = 0;
-    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
-    this.outside = (event) => {
-      if (this.pointed && !event.composedPath().some((target) => target.classList?.contains("plot"))) {
-        this.pointed = void 0;
-      }
-    };
   }
   static getConfigElement() {
     return document.createElement("utility-price-card-editor");
   }
-  /** The first site there is, so the card picker's preview shows prices. */
-  static async getStubConfig(hass) {
-    try {
-      const entries = await hass?.callWS?.({ type: "config_entries/get", domain: DOMAIN });
-      return entries?.length ? { site: entries[0].entry_id } : {};
-    } catch {
-      return {};
-    }
+  static getStubConfig(hass) {
+    return firstSite(hass);
   }
   setConfig(config) {
-    const fail = (key) => new Error(translate(browserLanguage(), `common.${key}`));
     if (!config) {
-      throw fail("invalid_configuration");
+      this.fail("invalid_configuration");
     }
-    if (!validHeight(config)) {
-      throw fail("invalid_height");
+    this.checkShared(config, PRICE_LAYOUTS, REMOVED_OPTIONS2, rowsFor(priceHeight(config, { both: false, predicted: false }, "least")));
+    if (!validChartRows(config.prediction_rows, PREDICTION_ROWS)) {
+      this.fail("invalid_option", ["prediction_rows"]);
     }
-    if (!validRowStep(config)) {
-      throw fail("invalid_row_step");
+    if (config.stretch_minutes != null && !STRETCHES.includes(config.stretch_minutes)) {
+      this.fail("invalid_stretch");
     }
     if ([config.hours_past, config.hours_future].some((hours) => hours != null && !(Number.isFinite(hours) && hours >= 0))) {
-      throw fail("invalid_hours");
+      this.fail("invalid_hours");
     }
     if (config.prediction_days != null && !(Number.isInteger(config.prediction_days) && config.prediction_days > 0)) {
-      throw fail("invalid_prediction_days");
+      this.fail("invalid_prediction_days");
     }
     if (config.price_soft_max != null && !(Number.isFinite(config.price_soft_max) && config.price_soft_max > 0)) {
-      throw fail("invalid_price_soft_max");
+      this.fail("invalid_price_soft_max");
     }
     if (config.prediction_start != null && !PREDICTION_STARTS.includes(config.prediction_start)) {
-      throw fail("invalid_prediction_start");
+      this.fail("invalid_prediction_start");
     }
     if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
-      throw fail("invalid_color_by");
+      this.fail("invalid_color_by");
     }
     if (config.scope != null && !SCOPES.includes(config.scope)) {
-      throw fail("invalid_scope");
+      this.fail("invalid_scope");
     }
     if (config.thresholds != null && !Array.isArray(config.thresholds)) {
-      throw fail("invalid_thresholds");
+      this.fail("invalid_thresholds");
     }
     if (config.site !== this.config?.site) {
       this.site = void 0;
@@ -2523,45 +3875,26 @@ var UtilityPriceCard = class extends i4 {
     if (config.scope !== this.config?.scope) {
       this.picked = void 0;
     }
+    if (config.stretch_minutes !== this.config?.stretch_minutes) {
+      this.length = void 0;
+    }
     this.config = config;
-  }
-  /** In units of 50 px, for a masonry view. */
-  getCardSize() {
-    return heightCardSize(this.config ?? {}, Math.ceil(this.minimumHeight() / 50), this.minimumHeight());
-  }
-  /** The bars and the tiles need about a phone's section, so the card takes a whole section. */
-  getGridOptions() {
-    return { columns: 12, min_columns: 12, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
   }
   connectedCallback() {
     super.connectedCallback();
+    this.now = Date.now();
     this.timer = window.setInterval(() => {
       this.now = Date.now();
-      if (this.failed || this.now - this.asked >= READ_MS) {
+      if (this.failed || this.now - this.asked >= PRICES_MS) {
         void this.read();
       }
     }, TICK_MS);
-    window.addEventListener("pointerdown", this.outside);
-    if (this.hasUpdated) {
-      this.now = Date.now();
-      void this.read();
-    }
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     window.clearInterval(this.timer);
-    window.removeEventListener("pointerdown", this.outside);
-    this.resizes?.disconnect();
-    cancelAnimationFrame(this.frame ?? 0);
     this.pointed = void 0;
-  }
-  /** Home Assistant hands over a new `hass` on every state change, none of which the card reads. */
-  shouldUpdate(changed) {
-    if (changed.size > 1 || !changed.has("hass")) {
-      return true;
-    }
-    const before = changed.get("hass");
-    return !before || this.language(before) !== this.language() || before.config?.time_zone !== this.hass?.config?.time_zone;
+    this.hovered = void 0;
   }
   willUpdate(changed) {
     const before = changed.get("config");
@@ -2569,110 +3902,315 @@ var UtilityPriceCard = class extends i4 {
       void this.read();
     }
   }
+  adopt(other) {
+    this.site = other.site;
+    this.rows = other.rows;
+  }
+  touchedElsewhere() {
+    this.pointed = void 0;
+  }
+  // ---- Height ----
+  /** What of the site decides the card's parts. Until it has been read, it is taken to have them all. */
+  kind() {
+    const { site, rows } = this;
+    if (!site || !rows) {
+      return { both: true, predicted: true };
+    }
+    return { both: hasBoth(readPrices(site, rows)), predicted: rows.ahead.length > 0 || rows.predicted.length > 0 };
+  }
+  ownHeight() {
+    return priceHeight(this.config ?? {}, this.kind());
+  }
+  leastHeight() {
+    return priceHeight(this.config ?? {}, this.kind(), "least");
+  }
+  measure() {
+    super.measure();
+    this.spread(this.ownHeight());
+  }
+  // ---- Data ----
+  async read() {
+    const hass = this.hass;
+    const entry = this.config?.site;
+    if (!hass?.callWS || !entry || !this.isConnected) {
+      return;
+    }
+    const read2 = ++this.reads;
+    this.asked = Date.now();
+    try {
+      const [site, rows] = await Promise.all([
+        hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }),
+        hass.callWS({ type: `${DOMAIN}/prices`, entry_id: entry })
+      ]);
+      if (read2 !== this.reads) {
+        return;
+      }
+      this.site = site;
+      this.rows = rows;
+      this.failed = void 0;
+      this.now = Date.now();
+    } catch (error) {
+      if (read2 !== this.reads) {
+        return;
+      }
+      const missing = error?.code === "not_found";
+      this.failed = missing ? "not_found" : "unavailable";
+      if (missing) {
+        this.rows = void 0;
+      }
+    }
+  }
+  shown(site, rows) {
+    const config = this.config;
+    const everything = readPrices(site, rows, config.colors);
+    if (!everything.known.length) {
+      return void 0;
+    }
+    const both = hasBoth(everything);
+    const scope = (both && showsPart(config, "show_toggle") ? this.picked : void 0) ?? config.scope ?? "all";
+    const prices = both && scope === "changing" ? changingOnly(everything) : everything;
+    const { known } = prices;
+    const { from, to } = range(
+      known,
+      this.now,
+      config.hours_past ?? DEFAULT_HOURS_PAST,
+      config.hours_future ?? DEFAULT_HOURS_FUTURE,
+      this.zone()
+    );
+    const left = within(known, this.now, to);
+    const steps = stretchSteps(left);
+    const asked = this.length ?? config.stretch_minutes ?? DEFAULT_STRETCH;
+    const length = steps.find((minutes) => minutes >= asked) ?? steps.at(-1) ?? asked;
+    const { cheapest, dearest } = stretches(left, length * MINUTE_MS2);
+    const price = (of) => left.length ? of(left, (slot) => slot.total) : void 0;
+    const end = known.at(-1).end;
+    return {
+      site,
+      prices,
+      both,
+      scope,
+      digits: priceDigits([...everything.known, ...everything.ahead]),
+      current: slotAt(known, this.now),
+      from,
+      to,
+      slots: within(known, from, to),
+      left,
+      ended: end <= this.now ? end : void 0,
+      steps,
+      length,
+      figures: {
+        cheapest: { price: cheapest?.mean, slots: cheapest?.slots ?? [], stretch: cheapest },
+        mean: { price: price(meanPrice), slots: left },
+        median: { price: price(medianPrice), slots: left },
+        dearest: { price: dearest?.mean, slots: dearest?.slots ?? [], stretch: dearest }
+      }
+    };
+  }
+  // ---- The layouts ----
   render() {
     if (!this.hass || !this.config) {
       return A;
     }
-    const prices = this.site && this.rows ? readPrices(this.site, this.rows, this.config.colors) : void 0;
-    const message = !this.config.site ? "no_site" : !prices ? this.failed ?? "" : prices.known.length ? void 0 : "no_prices";
-    if (message !== void 0) {
-      return b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()}
-                ><div class="content"><div class="part message">${message ? this.text(`common.${message}`) : A}</div></div></ha-card
-            >`;
-    }
-    return this.card(this.site, prices);
+    const shown2 = this.site && this.rows ? this.shown(this.site, this.rows) : void 0;
+    const message = !this.config.site ? "no_site" : shown2 ? void 0 : this.rows ? "no_prices" : this.failed;
+    return this.card(this.isLine() ? this.row(shown2) : this.full(shown2), message);
   }
-  card(site, everything) {
-    const config = this.config;
-    const both = hasBoth(everything);
-    const toggled = both && showsPart(config, "show_toggle");
-    const scope = (toggled ? this.picked : void 0) ?? config.scope ?? "all";
-    const prices = both && scope === "changing" ? changingOnly(everything) : everything;
-    const digits = priceDigits([...everything.known, ...everything.ahead]);
-    const price = (value) => this.number(value, digits);
-    const current = slotAt(prices.known, this.now);
-    const { from, to } = range(
-      prices.known,
-      this.now,
-      config.hours_past ?? DEFAULT_HOURS_PAST,
-      config.hours_future ?? void 0,
-      this.zone()
+  row(shown2) {
+    if (!shown2) {
+      return this.line(DASH, []);
+    }
+    const { current, figures, site } = shown2;
+    const { stretch } = figures.cheapest;
+    return this.line(
+      b2`<span style=${this.tint(current)}>${this.price(shown2, current?.total)}</span> ${site.price_unit}`,
+      stretch && showsPart(this.config, "show_cheapest") ? [
+        {
+          long: `${this.tileName("cheapest", shown2.length).toLocaleLowerCase(this.language())} ${this.slotLabel(stretch)}`,
+          short: this.slotStart(stretch),
+          icon: "mdi:arrow-down"
+        }
+      ] : []
     );
-    const shown2 = within(prices.known, from, to);
+  }
+  full(shown2) {
+    const config = this.config;
+    const current = shown2?.current;
+    const toggled = showsPart(config, "show_toggle") && (shown2?.both ?? true);
+    return b2`${this.head(
+      showsPart(config, "show_current") ? this.tappable(
+        this.sensor("site_price"),
+        b2`<span style=${this.tint(current)}>${this.price(shown2, current?.total)}</span>
+                              <small>${shown2?.site.price_unit}</small>`,
+        "big"
+      ) : A
+    )}
+            <div class="look-sub">${this.told(shown2)}</div>
+            ${toggled ? this.segments(
+      (shown2 ? SCOPES : []).map((value) => ({
+        value,
+        name: value === "all" ? this.text("card.whole_price") : this.movers(shown2),
+        icon: value === "all" ? "mdi:sigma" : "mdi:chart-line-variant"
+      })),
+      shown2?.scope,
+      (value) => {
+        this.picked = value;
+        this.pointed = void 0;
+      }
+    ) : A}
+            ${this.charts(shown2)}`;
+  }
+  movers(shown2) {
+    return readPrices(shown2.site, this.rows).parts.filter((part) => part.moves).map((part) => part.name).join(", ");
+  }
+  /**
+   * The line under the title: the time the price now is for, and with it the whole price when only the changing one is
+   * shown, or the price by element. Once the known prices have ended, it says so.
+   */
+  told(shown2) {
+    if (!shown2) {
+      return DASH;
+    }
+    const { current, prices, site } = shown2;
+    if (shown2.ended !== void 0) {
+      const time = this.format(shown2.ended, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" });
+      return this.text("card.prices_ended").replace("{time}", time);
+    }
+    if (!current) {
+      return DASH;
+    }
+    const price = (value) => b2`<b>${this.price(shown2, value)}</b>`;
+    const more = shown2.both && shown2.scope === "changing" ? b2` · ${this.text("card.whole_price").toLocaleLowerCase(this.language())} ${price(current.whole)}` : showsSplit(this.config) && prices.parts.length > 1 ? prices.parts.map((part) => b2` · ${part.name} ${price(current.prices[part.id] ?? 0)}`) : A;
+    return b2`<span title=${site.price_unit}>${this.times(current)}${more}</span>`;
+  }
+  /** The chart of known prices, the tiles under it and the prediction's chart. */
+  charts(shown2) {
+    const config = this.config;
+    const charted = showsPart(config, "show_chart");
+    const predicted = showsPart(config, "show_prediction") && this.kind().predicted;
+    const rows = (set, preferred) => chartHeight(set ?? preferred);
+    const knownHeight = rows(config.chart_rows, DEFAULT_PRICE_ROWS);
+    const aheadHeight = rows(config.prediction_rows, DEFAULT_PREDICTION_ROWS);
+    if (!shown2) {
+      return b2`${charted ? this.empty("known", knownHeight) : A} ${hasStepper(config) ? this.stepper() : A}
+            ${this.tiles()} ${predicted ? this.empty("ahead", aheadHeight) : A}`;
+    }
+    const { prices, from, to } = shown2;
     const knownEnd = prices.known.at(-1).end;
-    const ended = knownEnd <= this.now;
-    const charted = showsPart(config, "show_chart") && (!ended || shown2.length > 0);
     const start = predictionStart(config);
     const begin = start === "now" ? underWay(prices.known, this.now, this.zone()) : start === "chart_end" ? to : knownEnd;
     const knownToo = start !== "now" || (config.show_known_prices ?? true);
-    const left = ended ? [] : knownToo ? within(prices.known, begin, Infinity) : predictedSlots(prices, begin);
+    const left = shown2.ended !== void 0 ? [] : knownToo ? within(prices.known, begin, Infinity) : predictedSlots(prices, begin);
     const all = [...left, ...prices.ahead];
     const aheadFrom = left.length && knownToo ? begin : all[0]?.start;
-    const ahead = showsPart(config, "show_prediction") ? this.limited(all, aheadFrom) : [];
+    const ahead = predicted ? this.limited(all, aheadFrom) : [];
     const known = knownToo ? ahead.filter((slot) => left.includes(slot)) : [];
     const boundary = known.at(-1)?.end;
     const match = showsPart(config, "show_match");
     const predictions = match ? matched(prices, from, to) : [];
     const further = match && boundary !== void 0 ? matched(prices, aheadFrom, boundary) : [];
     const miss = predictions.length || further.length ? meanMiss(prices, from, Math.max(to, boundary ?? to)) : void 0;
-    const facts = showsPart(config, "show_tiles") ? tiles(prices.known, this.now) : void 0;
-    const legend = showsPart(config, "show_price_legend") ? this.legend(prices, charted && predictions.length > 0 || further.length > 0, price) : A;
-    const name = config.title || site.name;
-    return b2`
-            <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
-                <div class="content">
-                    <div class="part header">
-                        <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
-                        <span class="name" title=${name}>${name}</span>
-                        ${current ? b2`<span class="when">${this.slotLabel(current, false)}</span>` : A}
-                    </div>
-                    ${toggled ? b2`<div class="part toggle" role="group">
-                                  ${SCOPES.map(
-      (value) => b2`<button
-                                              type="button"
-                                              class=${value === scope ? "on" : ""}
-                                              aria-pressed=${value === scope}
-                                              @click=${() => {
-        this.picked = value;
-        this.pointed = void 0;
-      }}
-                                          >
-                                              ${value === "all" ? this.text("card.total") : everything.parts.filter((part) => part.moves).map((part) => part.name).join(", ")}
-                                          </button>`
-    )}
-                              </div>` : A}
-                    ${showsPart(config, "show_current") || showsSplit(config) && prices.parts.length > 1 ? b2`<div class="part now">
-                                  ${showsPart(config, "show_current") ? b2`<div class="current">
-                                                <span style=${current && this.tinted() ? `color: ${this.threshold(current)}` : A}
-                                                    >${current ? price(current.total) : "\u2013"}</span
-                                                >
-                                                <small>${site.price_unit}</small>
-                                            </div>` : A}
-                                  ${showsSplit(config) && prices.parts.length > 1 ? b2`<div class="split">
-                                                ${prices.parts.map(
-      (part, index) => b2`${index ? " \xB7 " : ""}${part.name}
-                                                            <b>${current ? price(current.prices[part.id] ?? 0) : "\u2013"}</b>`
-    )}
-                                            </div>` : A}
-                              </div>` : A}
-                    ${charted ? this.chart("known", site, prices, shown2, predictions, from, to, digits, legend) : A}
-                    ${ended ? b2`<div class="part ended">
-                                  ${this.text("card.prices_ended").replace("{time}", this.format(knownEnd, { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }))}
-                              </div>` : A}
-                    ${miss === void 0 ? A : b2`<div class="part line">
-                                  <span title=${this.text("card.miss")}>${this.text("card.miss")}</span
-                                  ><b>${price(miss)} ${site.price_unit}</b>
-                              </div>`}
-                    ${facts ? b2`<div class="part tiles">
-                                  ${this.tile("card.cheapest", price(facts.cheapest.total), [facts.cheapest], facts.cheapest)}
-                                  ${this.tile("card.mean", price(facts.average), facts.left)}
-                                  ${this.tile("card.dearest", price(facts.dearest.total), [facts.dearest], facts.dearest)}
-                              </div>` : A}
-                    ${ahead.length ? this.chart("ahead", site, prices, ahead, further, aheadFrom, ahead.at(-1).end, digits, charted ? A : legend, boundary) : A}
-                </div>
-            </ha-card>
-        `;
+    const legend = showsPart(config, "show_price_legend") ? this.legend(shown2, charted && predictions.length > 0 || further.length > 0, predicted ? void 0 : miss) : A;
+    return b2`${charted ? this.chart("known", knownHeight, shown2, shown2.slots, predictions, from, to, legend) : A}
+        ${hasStepper(config) ? this.stepper(shown2) : A} ${this.tiles(shown2)}
+        ${!predicted ? A : ahead.length ? this.chart(
+      "ahead",
+      aheadHeight,
+      shown2,
+      ahead,
+      further,
+      aheadFrom,
+      ahead.at(-1).end,
+      charted ? A : legend,
+      boundary,
+      miss
+    ) : this.empty("ahead", aheadHeight, this.text("card.no_prediction"))}`;
   }
+  /** A chart's frame with nothing in it, while the prices are read or there is no prediction. */
+  empty(name, height, text) {
+    return b2`<div class="chart ${name}" style="flex-basis: ${height}px">
+            ${name === "ahead" ? this.chartHeading(this.text("card.prediction")) : A}
+            <div class="frame">
+                <div class="look-plot">${text ? b2`<span class="empty">${text}</span>` : A}</div>
+            </div>
+            <div class="axis"></div>
+        </div>`;
+  }
+  chartHeading(name, miss) {
+    const [before, after] = this.text("card.miss").split("{price}");
+    return b2`<div class="chart-heading">
+            <span>${name}</span>${miss === void 0 ? A : b2`<span>${before}<b>${miss}</b>${after}</span>`}
+        </div>`;
+  }
+  // ---- The tiles ----
+  /** The buttons that change the length the cheapest and the most expensive time are looked for at. */
+  stepper(shown2) {
+    const at = shown2 ? shown2.steps.indexOf(shown2.length) : -1;
+    const button = (by, icon, key) => {
+      const next = at < 0 ? void 0 : shown2.steps[at + by];
+      return b2`<button
+                type="button"
+                ?disabled=${next === void 0}
+                title=${this.text(key)}
+                aria-label=${this.text(key)}
+                @click=${() => this.length = next}
+            >
+                <ha-icon .icon=${icon}></ha-icon>
+            </button>`;
+    };
+    return b2`<div class="length">
+            <span>${this.text("card.length")}</span>
+            <div class="stepper">
+                ${button(-1, "mdi:minus", "card.shorter")}<b>${this.lasting(shown2?.length ?? this.config.stretch_minutes ?? DEFAULT_STRETCH)}</b>${button(1, "mdi:plus", "card.longer")}
+            </div>
+        </div>`;
+  }
+  tiles(shown2) {
+    const tiles = tilesOf(this.config);
+    return tiles.length ? b2`<div class="tiles of-${tiles.length} ${showsCharts(this.config) ? "" : "alone"}">
+                  ${tiles.map((tile) => this.tile(tile, shown2))}
+              </div>` : A;
+  }
+  tileName(tile, length) {
+    return this.text(`card.${tile}`).replace("{length}", this.lasting(length));
+  }
+  /** A figure of the prices from now to the chart's end. With the chart, the tile lights what it tells of there. */
+  tile(tile, shown2) {
+    const figure = shown2?.figures[tile];
+    const name = this.tileName(tile, shown2?.length ?? this.config.stretch_minutes ?? DEFAULT_STRETCH);
+    const when = !figure?.slots.length ? DASH : figure.stretch ? this.slotLabel(figure.stretch) : this.text("card.until").replace("{time}", this.slotStart({ start: shown2.left.at(-1).end, end: shown2.left.at(-1).end }));
+    const color = figure?.slots.length && this.tinted() ? `color: ${thresholdColor(
+      sortedThresholds(this.config?.thresholds),
+      meanPrice(figure.slots, (slot) => this.judgedPrice(slot))
+    )}` : A;
+    const content = b2`<span class="tile-name" title=${name}>${name}</span>
+            <span class="tile-value"
+                ><span style=${color}>${this.price(shown2, figure?.price)}</span><small>${shown2?.site.price_unit}</small></span
+            >
+            <span class="tile-when" title=${when}>${when}</span>`;
+    if (!showsPart(this.config, "show_chart") || figure?.price === void 0) {
+      return b2`<div class="tile">${content}</div>`;
+    }
+    const pinned = this.pinned === tile;
+    return b2`<button
+            type="button"
+            class="tile ${pinned ? "on" : ""}"
+            aria-pressed=${pinned}
+            @pointerenter=${(event) => event.pointerType !== "touch" && (this.hovered = tile)}
+            @pointerleave=${() => this.hovered = void 0}
+            @click=${() => {
+      this.pinned = pinned ? void 0 : tile;
+      this.hovered = void 0;
+    }}
+        >
+            ${content}
+        </button>`;
+  }
+  /** What the tile hovered or pressed lights in the chart. */
+  lit(shown2) {
+    const tile = this.hovered ?? this.pinned;
+    return tile && tilesOf(this.config).includes(tile) ? shown2.figures[tile] : void 0;
+  }
+  // ---- The charts ----
   /** The prediction's chart's first days from its start on, as many as are set. */
   limited(ahead, from = ahead[0]?.start) {
     const days = this.config?.prediction_days;
@@ -2686,18 +4224,9 @@ var UtilityPriceCard = class extends i4 {
   tinted() {
     return this.config?.color_by === "thresholds" && sortedThresholds(this.config.thresholds).length > 0;
   }
-  /** A figure of some slots, tinted by the threshold their mean reaches. A `slot` says when it is. */
-  tile(label, value, slots, slot) {
-    const tinted = this.tinted();
-    const color = thresholdColor(
-      sortedThresholds(this.config?.thresholds),
-      meanPrice(slots, (one) => this.judgedPrice(one))
-    );
-    const when = slot ? this.slotStart(slot) : "";
-    return b2`<div class="tile ${tinted ? "tinted" : ""}" style=${tinted ? `--tint: ${color}` : A}>
-            <span title=${this.text(label)}>${this.text(label)}</span><b>${value} <small>${this.site.price_unit}</small></b
-            ><span title=${when}>${when}</span>
-        </div>`;
+  /** The colour of a figure of one slot. */
+  tint(slot) {
+    return slot && this.tinted() ? `color: ${this.threshold(slot)}` : A;
   }
   /** A chart's scale of round steps. */
   scale(prices, slots, predictions, legend) {
@@ -2705,36 +4234,42 @@ var UtilityPriceCard = class extends i4 {
     const low = (slot) => Math.min(slot.total, -this.stack(prices, slot).down);
     const top = Math.max(this.config.price_soft_max ?? 0, ...slots.map(high), ...predictions.map((prediction) => prediction.total));
     const bottom = Math.max(0, ...slots.map((slot) => -low(slot)), ...predictions.map((prediction) => -prediction.total));
-    const step2 = niceUp((top + bottom) / 3);
+    const step = niceUp((top + bottom) / 3);
     const clear = legend ? (top + bottom) / (1 - Math.min(this.headroom, LEGEND_SHARE)) - bottom : 0;
-    const end = Math.max(step2 ? Math.ceil(top / step2 - 1e-9) * step2 : 0, clear);
-    const above = step2 ? Math.floor(end / step2 + 1e-9) : 0;
-    const below = step2 ? Math.floor(bottom / step2 + 1e-9) : 0;
+    const end = Math.max(step ? Math.ceil(top / step - 1e-9) * step : 0, clear);
+    const above = step ? Math.floor(end / step + 1e-9) : 0;
+    const below = step ? Math.floor(bottom / step + 1e-9) : 0;
     const ticks = Array.from({ length: above + below + 1 }, (_2, index) => above - index);
-    return { step: step2, end, bottom, ticks };
+    return { step, end, bottom, ticks };
   }
-  chart(name, site, prices, slots, predictions, from, to, digits, legend, boundary) {
-    const { step: step2, end, bottom, ticks } = this.scale(prices, slots, predictions, legend !== A);
-    const numbers = step2 ? ticks.filter((tick) => tick !== 0) : [];
+  chart(name, height, shown2, slots, predictions, from, to, legend, boundary, miss) {
+    const { prices, site } = shown2;
+    const { step, end, bottom, ticks } = this.scale(prices, slots, predictions, legend !== A);
+    const numbers = step ? ticks.filter((tick) => tick !== 0) : [];
     const span = end + bottom || 1;
     const place = (value) => (end - value) / span * 100;
-    const edge = (tick) => place(tick * step2) < 0.01 || place(tick * step2) > 99.99;
+    const edge = (tick) => place(tick * step) < 0.01 || place(tick * step) > 99.99;
     const across = (at) => (at - from) / (to - from) * 1e3;
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
     const pointed = this.pointed?.chart === name ? slots.find((slot) => slot.start === this.pointed.start) : void 0;
+    const lit = name === "known" ? this.lit(shown2) : void 0;
+    const { stretch } = lit ?? {};
     const mixed = boundary !== void 0 && boundary < to;
     const guesses = name === "ahead" && (boundary === void 0 || mixed);
-    const label = this.text(guesses ? "card.prediction_chart" : "card.price_chart");
-    return b2`<div class="part chart ${name} ${mixed ? "mixed" : ""}">
-            ${name === "ahead" ? b2`<div class="line">
-                          <span>${guesses ? this.text("card.prediction") : A}</span
-                          ><span>${this.day(from)} – ${this.day(to - 1)}</span>
-                      </div>` : A}
+    const band = (slot, kind) => {
+      const start = across(Math.max(slot.start, from));
+      return w`<rect class=${kind} x=${start} y="0" height="100" width=${across(Math.min(slot.end, to)) - start} />`;
+    };
+    return b2`<div class="chart ${name} ${mixed ? "mixed" : ""}" style="flex-basis: ${height}px">
+            ${name === "ahead" ? this.chartHeading(
+      this.text(guesses ? "card.prediction" : "card.price_chart"),
+      miss === void 0 ? void 0 : `${this.price(shown2, miss)} ${site.price_unit}`
+    ) : A}
             <div class="frame">
                 <div
-                    class="plot"
+                    class="look-plot plot"
                     role="img"
-                    aria-label=${label}
+                    aria-label=${this.text(guesses ? "card.prediction_chart" : "card.price_chart")}
                     @pointerdown=${(event) => this.point(event, name, slots, from, to)}
                     @pointermove=${(event) => this.point(event, name, slots, from, to)}
                     @pointerleave=${(event) => {
@@ -2744,44 +4279,44 @@ var UtilityPriceCard = class extends i4 {
     }}
                 >
                     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-                        ${mixed ? w`<rect class="settled" x="0" y="0" width=${across(boundary)} height="100" />` : A}
+                        ${mixed ? w`<rect class="settled" x=${-BEYOND} y="0" width=${BEYOND + across(boundary)} height="100" />` : A}
                         ${ticks.filter((tick) => !edge(tick)).map((tick) => {
-      const y3 = place(tick * step2);
-      return w`<line class="grid ${tick === 0 ? "zero" : ""}" x1="0" x2="1000" y1=${y3} y2=${y3} />`;
+      const y3 = place(tick * step);
+      return w`<line class="grid ${tick === 0 ? "zero" : ""}" x1=${-BEYOND} x2=${1e3 + BEYOND} y1=${y3} y2=${y3} />`;
     })}
                         ${this.midnights(from, to).map(
       (at) => w`<line class="midnight" x1=${across(at)} x2=${across(at)} y1="0" y2="100" />`
     )}
+                        ${stretch ? band(stretch, "lit") : A}
                         ${slots.map((slot) => {
-      const start = across(Math.max(slot.start, from));
-      const width = (across(Math.min(slot.end, to)) - start) * (1 - gap);
-      const past = name === "known" && slot.end <= this.now;
+      const left = across(Math.max(slot.start, from));
+      const whole = across(Math.min(slot.end, to)) - left;
+      const start = left + whole * gap / 2;
+      const width = whole * (1 - gap);
+      const dim = stretch ? slot.start < stretch.start || slot.start >= stretch.end ? "dim" : "" : name === "known" && slot.end <= this.now ? "past" : "";
       const guess = name === "ahead" && slot.start >= (boundary ?? from);
-      return w`<g class="${past ? "past" : ""} ${guess ? "guess" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
+      return w`<g class="${dim} ${guess ? "guess" : ""} ${gap ? "" : "dense"}">${this.bar(prices, slot, start, width, place)}</g>`;
     })}
-                        ${pointed ? w`<rect class="pointed" x=${across(Math.max(pointed.start, from))} y="0" height="100"
-                                      width=${across(Math.min(pointed.end, to)) - across(Math.max(pointed.start, from))} />` : A}
-                        ${this.predictedLine(predictions, across, place)}
+                        ${pointed ? band(pointed, "pointed") : A} ${this.predictedLine(predictions, across, place)}
+                        ${lit && !stretch && lit.price !== void 0 ? w`<line class="level" x1=${-BEYOND} x2=${1e3 + BEYOND} y1=${place(lit.price)} y2=${place(lit.price)} />` : A}
                         ${mixed ? w`<line class="boundary" x1=${across(boundary)} x2=${across(boundary)} y1="0" y2="100" />` : A}
                         ${this.now >= from && this.now < to ? w`<line class="now-line" x1=${across(this.now)} x2=${across(this.now)} y1="0" y2="100" />` : A}
                     </svg>
                     <div class="numbers" aria-hidden="true">
                         <i
                             data-room=${numbersRoom(
-      numbers.map((tick) => this.number(tick * step2, decimals(step2))),
+      numbers.map((tick) => this.number(tick * step, decimals(step))),
       site.price_unit
     )}
                         ></i>
-                        ${numbers.map((tick, index) => b2`<span style="top: ${`min(${place(tick * step2)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step2, decimals(step2))}${index ? A : ` ${site.price_unit}`}</span>`)}
+                        ${numbers.map((tick, index) => b2`<span class="look-plate" style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? A : ` ${site.price_unit}`}</span>`)}
                     </div>
-                    ${pointed ? this.tip(name === "ahead" && pointed.start >= (boundary ?? from) ? "ahead" : "known", prices, pointed, predictions, from, digits, across((pointed.start + pointed.end) / 2) / 1e3) : A}
+                    ${legend}
                 </div>
-                ${legend}
+                ${pointed ? this.tip(guesses && pointed.start >= (boundary ?? from), shown2, pointed, predictions, from, across((pointed.start + pointed.end) / 2) / 1e3) : A}
             </div>
-            <div class="axis-row" aria-hidden="true">
-                <div class="axis">
-                    ${this.axis(from, to).filter((tick) => labelFits(across(tick.at) / 1e3, tick.label)).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
-                </div>
+            <div class="axis" aria-hidden="true">
+                ${this.axis(from, to).filter((tick) => labelFits(across(tick.at) / 1e3, tick.label)).map((tick) => b2`<span style="left: ${across(tick.at) / 10}%">${tick.label}</span>`)}
             </div>
         </div>`;
   }
@@ -2792,8 +4327,8 @@ var UtilityPriceCard = class extends i4 {
     }
     const values = prices.stacked.map((part) => slot.prices[part.id] ?? 0);
     return {
-      up: values.reduce((sum, value) => sum + Math.max(value, 0), 0),
-      down: values.reduce((sum, value) => sum + Math.max(-value, 0), 0)
+      up: values.reduce((sum2, value) => sum2 + Math.max(value, 0), 0),
+      down: values.reduce((sum2, value) => sum2 + Math.max(-value, 0), 0)
     };
   }
   /** A part's colour in a slot's bar. */
@@ -2851,21 +4386,20 @@ var UtilityPriceCard = class extends i4 {
     let end;
     const path = predictions.map((prediction) => {
       const y3 = place(prediction.total).toFixed(2);
-      const step2 = `${end === prediction.start ? "L" : "M"}${across(prediction.start).toFixed(2)} ${y3}L${across(prediction.end).toFixed(2)} ${y3}`;
+      const step = `${end === prediction.start ? "L" : "M"}${across(prediction.start).toFixed(2)} ${y3}L${across(prediction.end).toFixed(2)} ${y3}`;
       end = prediction.end;
-      return step2;
+      return step;
     }).join("");
     return w`<path class="predicted-edge" d=${path} /><path class="predicted" d=${path} />`;
   }
-  tip(name, prices, slot, predictions, from, digits, across) {
-    const price = (value) => this.number(value, digits);
+  tip(guess, shown2, slot, predictions, from, across) {
+    const { prices, site } = shown2;
+    const price = (value) => `${this.price(shown2, value)} ${site.price_unit}`;
     const predicted = slotAt(predictions, Math.max(slot.start, from));
     const difference = predicted ? slot.total - predicted.total : 0;
     const side = across < 0.5 ? `left: ${across * 100 + 2}%` : `right: ${(1 - across) * 100 + 2}%`;
-    const total = this.text(name === "ahead" ? "card.prediction" : "card.total");
-    return b2`<div class="tip" style=${side} aria-hidden="true">
+    return b2`<div class="look-tip tip" style=${side} aria-hidden="true">
             <b>${this.slotLabel(slot, true)}</b>
-            <span><span>${total}</span><b>${price(slot.total)}</b></span>
             ${prices.parts.length > 1 ? prices.parts.map(
       (part) => b2`<span
                                   ><span
@@ -2873,6 +4407,9 @@ var UtilityPriceCard = class extends i4 {
                                   ><span>${price(slot.prices[part.id] ?? 0)}</span></span
                               >`
     ) : A}
+            <span class=${prices.parts.length > 1 ? "rule" : ""}
+                ><span>${this.text(guess ? "card.prediction" : "card.total")}</span><b>${price(slot.total)}</b></span
+            >
             ${predicted ? b2`<span class="rule"><span>${this.text("card.predicted")}</span><span>${price(predicted.total)}</span></span>
                           <span
                               ><span>${this.text("card.difference")}</span
@@ -2880,15 +4417,16 @@ var UtilityPriceCard = class extends i4 {
                           >` : A}
         </div>`;
   }
-  legend(prices, predicted, price) {
+  legend(shown2, predicted, miss) {
+    const { prices, site } = shown2;
     const entries = [];
     if (this.config?.color_by === "thresholds") {
       const sorted = sortedThresholds(this.config.thresholds);
       if (sorted.length > 1) {
-        const limit = (value) => Number.isInteger(value) ? this.number(value, 0) : price(value);
+        const limit = (value) => Number.isInteger(value) ? this.number(value, 0) : this.price(shown2, value);
         sorted.forEach((threshold, index) => {
           const next = sorted[index + 1]?.value;
-          const name = index === 0 ? `< ${limit(next)}` : next === void 0 ? `\u2265 ${limit(threshold.value)}` : `${limit(threshold.value)}\u2013${limit(next)}`;
+          const name = index === 0 ? `< ${limit(next)}` : next === void 0 ? `\u2265 ${limit(threshold.value)} ${site.price_unit}` : `${limit(threshold.value)}\u2013${limit(next)}`;
           entries.push({ color: thresholdColor(sorted, threshold.value), name });
         });
       }
@@ -2908,17 +4446,26 @@ var UtilityPriceCard = class extends i4 {
     if (!entries.length && !predicted) {
       return A;
     }
-    return b2`<div class="legend inside">
+    const missed = miss === void 0 ? "" : ` \xB1${this.price(shown2, miss)}`;
+    return b2`<div class="look-plate look-legend">
             ${entries.map((entry) => b2`<span><i class="dot" style="background: ${entry.color}"></i>${entry.name}</span>`)}
-            ${predicted ? b2`<span><i class="dash"></i>${this.text("card.predicted_legend")}</span>` : A}
+            ${predicted ? b2`<span><i class="dash"></i>${this.text("card.predicted_legend")}${missed}</span>` : A}
         </div>`;
   }
   /** Follows a mouse over the bars, and a finger from its touch on. */
   point(event, chart, slots, from, to) {
-    const plot = event.currentTarget.getBoundingClientRect();
-    const at = from + (event.clientX - plot.left) / plot.width * (to - from);
+    const at = from + alongBars(event) * (to - from);
     const slot = slotAt(slots, at);
     this.pointed = slot && { chart, start: slot.start };
+  }
+  // ---- Texts ----
+  price(shown2, value) {
+    return shown2 && value !== void 0 ? this.number(value, shown2.digits) : DASH;
+  }
+  /** A length in minutes, in hours and what is over them. */
+  lasting(minutes) {
+    const part = (key, count) => count ? this.text(`card.${key}`).replace("{number}", String(count)) : "";
+    return [part("hours", Math.floor(minutes / 60)), part("minutes", minutes % 60)].filter(Boolean).join(" ");
   }
   midnights(from, to) {
     const found = [];
@@ -2934,33 +4481,35 @@ var UtilityPriceCard = class extends i4 {
       const bounds = [from, ...this.midnights(from, to), to];
       return bounds.slice(1).map((end, index) => ({ start: bounds[index], end })).filter(({ start, end }) => end - start > (to - from) / 16).map(({ start, end }) => ({ at: (start + end) / 2, label: this.format(start, { weekday: "short" }) }));
     }
-    const step2 = [1, 2, 3, 6, 12].find((hours) => (to - from) / (hours * HOUR_MS3) <= 8) ?? 24;
+    const step = [1, 2, 3, 6, 12].find((hours) => (to - from) / (hours * HOUR_MS3) <= 8) ?? 24;
     const ticks = [];
     const first = periodStart("hour", from, zone);
     for (let at = first < from ? first + HOUR_MS3 : first; at < to; at += HOUR_MS3) {
       const hour = hourOf(at, zone);
-      if (hour % step2 === 0) {
+      if (hour % step === 0) {
         ticks.push({ at, label: this.format(at, hour === 0 ? { weekday: "short" } : { hour: "numeric" }) });
       }
     }
     return ticks;
   }
-  /** A slot's times, its day alone when it lasts one. */
-  slotLabel(slot, day) {
+  times(slot) {
+    return `${this.time(slot.start)}\u2013${this.time(slot.end)}`;
+  }
+  /** A slot's times with its day, unless it is today. `dated` has the date too, and a slot of a day is its day alone. */
+  slotLabel(slot, dated = false) {
     if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
       return this.day(slot.start);
     }
-    const times = `${this.time(slot.start)}\u2013${this.time(slot.end)}`;
-    return day ? `${this.day(slot.start)} ${times}` : times;
+    const day = dated ? this.day(slot.start) : this.today(slot.start) ? "" : this.format(slot.start, { weekday: "short" });
+    return `${day} ${this.times(slot)}`.trim();
   }
   /** When a slot starts, with its day unless it is today. */
   slotStart(slot) {
-    if (slot.end - slot.start >= DAY_MS2 - HOUR_MS3) {
-      return this.day(slot.start);
-    }
     const time = this.time(slot.start);
-    const today = periodStart("day", slot.start, this.zone()) === periodStart("day", this.now, this.zone());
-    return today ? time : `${this.format(slot.start, { weekday: "short" })} ${time}`;
+    return this.today(slot.start) ? time : `${this.format(slot.start, { weekday: "short" })} ${time}`;
+  }
+  today(at) {
+    return periodStart("day", at, this.zone()) === periodStart("day", this.now, this.zone());
   }
   day(at) {
     return this.format(at, { weekday: "short", day: "numeric", month: "numeric" });
@@ -2968,319 +4517,154 @@ var UtilityPriceCard = class extends i4 {
   time(at) {
     return clock(at, this.language(), this.zone());
   }
-  format(at, options) {
-    return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
-  }
-  number(value, digits, most = digits) {
-    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
-  }
-  /** Home Assistant's own zone, which the prices are read in. */
-  zone() {
-    return this.hass?.config?.time_zone;
-  }
-  language(hass = this.hass) {
-    return hass?.locale?.language ?? hass?.language ?? browserLanguage();
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
-  async read() {
-    const hass = this.hass;
-    const entry = this.config?.site;
-    if (!hass?.callWS || !entry || !this.isConnected) {
-      return;
-    }
-    const read2 = ++this.reads;
-    this.asked = Date.now();
-    try {
-      const [site, rows] = await Promise.all([
-        hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry }),
-        hass.callWS({ type: `${DOMAIN}/prices`, entry_id: entry })
-      ]);
-      if (read2 !== this.reads) {
-        return;
-      }
-      this.site = site;
-      this.rows = rows;
-      this.failed = void 0;
-      this.now = Date.now();
-    } catch (error) {
-      if (read2 !== this.reads) {
-        return;
-      }
-      this.failed = error?.code === "not_found" ? "not_found" : "unavailable";
-    }
-  }
-  /** The height the parts need, from the settings alone. The charts count for the least they are held to. */
-  minimumHeight() {
-    const config = this.config;
-    const current = (showsPart(config, "show_current") ? CURRENT_HEIGHT : 0) + (showsSplit(config) ? SPLIT_HEIGHT : 0);
-    const parts = [HEADER_HEIGHT];
-    if (showsPart(config, "show_chart")) parts.push(KNOWN_LEAST + AXIS_HEIGHT);
-    if (showsPart(config, "show_toggle")) parts.push(TOGGLE_HEIGHT);
-    if (current) parts.push(current);
-    if (showsPart(config, "show_match")) parts.push(LABEL_HEIGHT);
-    if (showsPart(config, "show_tiles")) parts.push(TILES_HEIGHT);
-    if (showsPart(config, "show_prediction")) parts.push(LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT);
-    return 2 * PADDING + parts.reduce((sum, part) => sum + part, 0) + HELD_GAP * (parts.length - 1);
-  }
-  /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
-  held() {
-    return heightStyle(this.config ?? {}, this.layout, this.minimumHeight()) !== "";
-  }
-  updated() {
-    const card = this.renderRoot.querySelector("ha-card");
-    if (card && this.isConnected) {
-      this.resizes?.observe(card);
-      this.measureSoon();
-    }
-  }
-  measureSoon() {
-    cancelAnimationFrame(this.frame ?? 0);
-    this.frame = requestAnimationFrame(() => this.fillRows());
-  }
-  /**
-   * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
-   * with `row_step: half`, so the cards under it stay on the rows. The charts take the room left over.
-   */
-  fillRows() {
-    const card = this.renderRoot.querySelector("ha-card");
-    const content = card?.querySelector(":scope > .content");
-    if (!card || !content || !card.clientWidth) {
-      return;
-    }
-    const scale2 = drawnScale(card);
-    const legend = content.querySelector(".legend");
-    this.headroom = fitLegend(legend, legend?.parentElement?.querySelector(".plot") ?? null, scale2, true).share;
-    const parts = [...content.children];
-    const style = getComputedStyle(card);
-    const heights = parts.map(
-      (part) => part.classList.contains("chart") ? AXIS_HEIGHT + (part.classList.contains("ahead") ? LABEL_HEIGHT + AHEAD_HEIGHT : KNOWN_HEIGHT) : part.getBoundingClientRect().height / scale2
-    );
-    const needed = heights.reduce((sum, height) => sum + height, 0) + (this.held() ? HELD_GAP : GAP) * (parts.length - 1) + 2 * PADDING + px(style.borderTopWidth) + px(style.borderBottomWidth);
-    const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-    if (!limit) {
-      this.filled = 0;
-      this.topped = spareRoom(card.getBoundingClientRect().height / scale2, needed) >= ROW_PX;
-      return;
-    }
-    this.topped = false;
-    this.filled = filledHeight(needed, this.config ?? {}, limit);
-  }
-  cardClass() {
-    return [this.topped ? "topped" : "", this.held() ? "held" : ""].filter(Boolean).join(" ");
-  }
-  cardStyle() {
-    return filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
-  }
   static get styles() {
     return [
-      plotStyles,
+      cardStyles,
       i`
-                ha-card {
-                    /* A popup may reach over the card's edge, so nothing is cut. */
-                    transition: none;
-                    display: flex;
-                    flex-direction: column;
-                    box-sizing: border-box;
-                }
-                .content {
-                    flex: 1 0 auto;
-                    display: flex;
-                    flex-direction: column;
-                    gap: ${GAP}px;
-                    padding: ${PADDING}px;
-                    box-sizing: border-box;
-                }
-                /* Held lower than its parts, the card draws its charts lower. */
-                .held .content {
-                    gap: ${HELD_GAP}px;
-                    flex: 1 1 auto;
-                    min-height: 0;
-                }
-                .part {
-                    flex: none;
-                }
-                /* A chart takes the spare room. Without one it is spread between the parts. */
-                ha-card:not(.topped) .content:not(:has(.chart)) {
-                    justify-content: space-between;
-                }
-                .header {
+                .length {
                     display: flex;
                     align-items: center;
+                    justify-content: space-between;
                     gap: 8px;
-                    height: ${HEADER_HEIGHT}px;
-                    --mdc-icon-size: 22px;
-                    color: var(--state-icon-color, var(--secondary-text-color));
-                }
-                .name {
-                    flex: 1;
-                    min-width: 0;
-                    font-size: 16px;
-                    font-weight: 500;
-                    color: var(--primary-text-color);
-                }
-                .name,
-                .split,
-                .line span,
-                .tile span {
+                    height: 28px;
+                    font-size: 13px;
                     white-space: nowrap;
+                    color: var(--secondary-text-color);
+                }
+                .length > span {
+                    min-width: 0;
                     overflow: hidden;
                     text-overflow: ellipsis;
                 }
-                .when {
+                .stepper {
                     flex: none;
-                    font-size: 12px;
-                    color: var(--secondary-text-color);
-                }
-                b {
-                    font-weight: 500;
-                    color: var(--primary-text-color);
-                }
-                .toggle {
                     display: flex;
-                    height: ${TOGGLE_HEIGHT}px;
+                    align-items: center;
                     box-sizing: border-box;
+                    height: 28px;
                     border: 1px solid var(--divider-color);
                     border-radius: 14px;
                     overflow: hidden;
+                    --mdc-icon-size: 16px;
                 }
-                .toggle button {
-                    flex: 1 1 0;
-                    min-width: 0;
-                    padding: 0 8px;
-                    border: 0;
-                    background: none;
-                    font: inherit;
-                    font-size: 12px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    color: var(--secondary-text-color);
+                .stepper b {
+                    min-width: 72px;
+                    text-align: center;
                 }
-                .toggle button.on {
-                    color: var(--primary-color);
-                    font-weight: 500;
-                    background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+                .stepper button {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 32px;
+                    height: 26px;
                 }
-                /* A tap would leave it on. */
-                @media (hover: hover) {
-                    .toggle button:not(.on):hover {
-                        color: var(--primary-text-color);
-                    }
+                .stepper button ha-icon {
+                    display: flex;
                 }
-                .toggle button:focus-visible {
+                .stepper button:disabled {
+                    opacity: 0.3;
+                }
+                .stepper button:focus-visible {
                     outline: 2px solid var(--primary-color);
                     outline-offset: -2px;
+                    border-radius: 14px;
                 }
-                .current {
-                    height: ${CURRENT_HEIGHT}px;
-                    line-height: ${CURRENT_HEIGHT}px;
-                    font-size: 32px;
-                    font-weight: 500;
+                .tiles {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: ${TILE_GAP}px;
+                }
+                .tiles.of-1 {
+                    grid-template-columns: minmax(0, 1fr);
+                }
+                /* In one row, as a chart takes the height this leaves. Without charts they stay in two. */
+                ha-card:not(.narrow) .tiles.of-3:not(.alone) {
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                }
+                .narrow .tiles.of-3 > :last-child,
+                .tiles.of-3.alone > :last-child {
+                    grid-column: 1 / -1;
+                }
+                .tile {
+                    box-sizing: border-box;
+                    min-width: 0;
+                    height: ${TILE}px;
+                    padding: 8px 10px;
+                    border-radius: 12px;
+                    background: var(--utility-ground);
+                    text-align: start;
                     white-space: nowrap;
-                    font-variant-numeric: tabular-nums;
                 }
-                .current small {
-                    font-size: 14px;
+                .tile > span {
+                    display: block;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
+                .tile-name,
+                .tile-when {
+                    font-size: 12px;
+                    line-height: 16px;
                     color: var(--secondary-text-color);
                 }
-                .split {
-                    height: ${SPLIT_HEIGHT}px;
-                    line-height: ${SPLIT_HEIGHT}px;
+                /* The unit wraps out of view when it doesn't fit beside its number. */
+                .tile > .tile-value {
+                    display: flex;
+                    flex-wrap: wrap;
+                    align-items: baseline;
+                    column-gap: 4px;
+                    height: 30px;
+                    font-size: 24px;
+                    line-height: 30px;
+                    font-variant-numeric: tabular-nums;
+                }
+                .tile-value small {
                     font-size: 12px;
                     color: var(--secondary-text-color);
                 }
-                .line {
+                button.tile:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
+                }
+                .tile.on {
+                    box-shadow: inset 0 0 0 1px var(--primary-color);
+                }
+                @media (hover: hover) {
+                    button.tile:hover {
+                        background: var(--utility-lit);
+                    }
+                    .stepper:hover {
+                        border-color: var(--secondary-text-color);
+                    }
+                }
+                .chart {
+                    flex: 1 1 auto;
+                    min-height: ${chartHeight(CHART_ROWS[0])}px;
+                }
+                .chart.ahead {
+                    min-height: ${chartHeight(PREDICTION_ROWS[0])}px;
+                }
+                .chart-heading {
                     flex: none;
                     display: flex;
                     justify-content: space-between;
                     gap: 8px;
-                    height: ${LABEL_HEIGHT}px;
-                    line-height: ${LABEL_HEIGHT}px;
+                    height: ${CHART_HEADING}px;
                     font-size: 12px;
-                    color: var(--secondary-text-color);
-                }
-                .line b {
-                    flex: none;
-                }
-                .tiles {
-                    display: grid;
-                    grid-template-columns: repeat(3, minmax(0, 1fr));
-                    gap: 8px;
-                }
-                .tile {
-                    height: ${TILES_HEIGHT}px;
-                    box-sizing: border-box;
-                    padding: 5px 8px;
-                    border-radius: var(--plot-radius);
-                    border: 1px solid var(--plot-border);
-                    background: var(--plot-ground);
-                    display: flex;
-                    flex-direction: column;
-                    font-size: 11px;
-                    line-height: 15px;
-                    color: var(--secondary-text-color);
-                }
-                .tile.tinted {
-                    border-color: color-mix(in srgb, var(--tint) 45%, transparent);
-                    background: color-mix(in srgb, var(--tint) 16%, transparent);
-                }
-                .tile small {
-                    font-size: 10px;
-                    font-weight: 400;
-                    color: var(--secondary-text-color);
-                }
-                /* The unit wraps out of view when it doesn't fit beside its number. */
-                .tile b {
-                    display: flex;
-                    flex-wrap: wrap;
-                    align-items: baseline;
-                    column-gap: 3px;
-                    flex: none;
-                    height: 18px;
-                    overflow: hidden;
+                    line-height: 14px;
                     white-space: nowrap;
-                    font-size: 14px;
-                    line-height: 18px;
-                    font-variant-numeric: tabular-nums;
-                }
-                .chart {
-                    display: flex;
-                    flex-direction: column;
-                    flex: 1 1 ${KNOWN_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${KNOWN_LEAST + AXIS_HEIGHT}px;
-                }
-                .chart.ahead {
-                    flex: 1 1 ${LABEL_HEIGHT + AHEAD_HEIGHT + AXIS_HEIGHT}px;
-                    min-height: ${LABEL_HEIGHT + AHEAD_LEAST + AXIS_HEIGHT}px;
-                }
-                .frame {
-                    flex: 1 1 0;
-                    min-height: 0;
-                    position: relative;
-                    display: flex;
+                    color: var(--secondary-text-color);
                 }
                 .plot {
-                    position: relative;
-                    flex: 1 1 0;
-                    min-width: 0;
-                    box-sizing: border-box;
-                    border: 1px solid var(--plot-border);
-                    border-radius: var(--plot-radius);
-                    background: var(--plot-ground);
                     cursor: crosshair;
                     touch-action: pan-y;
                 }
                 .plot svg {
                     position: absolute;
-                    inset: 0;
-                    width: 100%;
+                    inset: 0 ${PLOT_SIDE}px;
+                    width: calc(100% - ${2 * PLOT_SIDE}px);
+                    overflow: visible;
                     height: 100%;
                     display: block;
-                    /* The plot's own edge is outside it. */
-                    border-radius: calc(var(--plot-radius) - 1px);
                 }
                 .plot line,
                 .plot path {
@@ -3302,12 +4686,15 @@ var UtilityPriceCard = class extends i4 {
                     shape-rendering: crispEdges;
                 }
                 .midnight {
-                    stroke: var(--plot-border);
+                    stroke: color-mix(in srgb, var(--secondary-text-color) 22%, transparent);
                     stroke-width: 1;
                     stroke-dasharray: 2 3;
                 }
                 .past {
                     opacity: 0.42;
+                }
+                .dim {
+                    opacity: 0.3;
                 }
                 .guess {
                     opacity: 0.75;
@@ -3323,9 +4710,14 @@ var UtilityPriceCard = class extends i4 {
                     stroke: var(--secondary-text-color);
                     stroke-width: 1.5;
                 }
-                .pointed {
+                .pointed,
+                .lit {
                     fill: var(--primary-text-color);
                     opacity: 0.16;
+                }
+                .level {
+                    stroke: var(--primary-color);
+                    stroke-width: 2;
                 }
                 .predicted,
                 .predicted-edge {
@@ -3341,86 +4733,16 @@ var UtilityPriceCard = class extends i4 {
                     stroke-dasharray: none;
                     opacity: 0.6;
                 }
-                .ended {
-                    color: var(--secondary-text-color);
-                }
                 .now-line {
                     stroke: var(--primary-text-color);
                     stroke-width: 1.5;
                 }
-                .axis {
-                    flex: none;
-                    position: relative;
-                    font-variant-numeric: tabular-nums;
-                    box-sizing: border-box;
-                    height: ${AXIS_HEIGHT}px;
-                    padding-top: 4px;
-                    font-size: 10.5px;
-                    line-height: 14px;
-                    color: var(--secondary-text-color);
-                }
-                .axis span {
-                    position: absolute;
-                    transform: translateX(-50%);
-                    white-space: nowrap;
-                }
-                .tip {
-                    position: absolute;
+                .frame > .tip {
                     top: 4px;
-                    z-index: 1;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 2px;
-                    min-width: 130px;
-                    max-width: 60%;
-                    padding: 6px 8px;
-                    border-radius: 8px;
-                    background: var(--card-background-color, var(--ha-card-background));
-                    border: 1px solid var(--divider-color);
-                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-                    font-size: 11px;
-                    line-height: 15px;
-                    pointer-events: none;
-                    white-space: nowrap;
-                }
-                .tip > span {
-                    display: flex;
-                    justify-content: space-between;
-                    gap: 12px;
-                    color: var(--secondary-text-color);
-                }
-                .tip > span > :first-child {
-                    display: flex;
-                    min-width: 0;
-                    white-space: normal;
-                }
-                .tip > span > :last-child {
-                    flex: none;
-                }
-                .tip .rule {
-                    margin-top: 2px;
-                    padding-top: 3px;
-                    border-top: 1px solid var(--divider-color);
-                }
-                .tip .dot {
-                    flex: none;
-                    margin: 4px 5px 0 0;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 2px;
-                }
-                .legend.inside {
-                    /* Beside the plot rather than in it, so its edge counts too. */
-                    top: ${NUMBER_GAP + 1}px;
-                    right: ${NUMBER_GAP + 1}px;
-                }
-                .legend .dot {
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 3px;
                 }
                 .dash {
                     width: 14px;
+                    margin-inline-end: 5px;
                     border-top: 1.5px dashed var(--utility-price-predicted-color, var(--primary-text-color));
                 }
             `
@@ -3428,23 +4750,8 @@ var UtilityPriceCard = class extends i4 {
   }
 };
 __decorateClass([
-  n4({ attribute: false })
-], UtilityPriceCard.prototype, "hass", 2);
-__decorateClass([
-  n4({ attribute: false })
-], UtilityPriceCard.prototype, "layout", 2);
-__decorateClass([
-  r5()
-], UtilityPriceCard.prototype, "config", 2);
-__decorateClass([
-  r5()
-], UtilityPriceCard.prototype, "site", 2);
-__decorateClass([
   r5()
 ], UtilityPriceCard.prototype, "rows", 2);
-__decorateClass([
-  r5()
-], UtilityPriceCard.prototype, "failed", 2);
 __decorateClass([
   r5()
 ], UtilityPriceCard.prototype, "now", 2);
@@ -3456,14 +4763,13 @@ __decorateClass([
 ], UtilityPriceCard.prototype, "picked", 2);
 __decorateClass([
   r5()
-], UtilityPriceCard.prototype, "filled", 2);
+], UtilityPriceCard.prototype, "length", 2);
 __decorateClass([
   r5()
-], UtilityPriceCard.prototype, "topped", 2);
+], UtilityPriceCard.prototype, "hovered", 2);
 __decorateClass([
   r5()
-], UtilityPriceCard.prototype, "headroom", 2);
-var px = (value) => Number.parseFloat(value) || 0;
+], UtilityPriceCard.prototype, "pinned", 2);
 if (!customElements.get("utility-price-card")) {
   const registry = window;
   registry.customCards = registry.customCards ?? [];
@@ -3481,81 +4787,48 @@ if (!customElements.get("utility-price-card")) {
 var HOUR_MS4 = 36e5;
 var DENSE_FROM2 = 40;
 var BAR_HOURS = { hour: 1, day: 24, month: 730 };
-var PADDING2 = 16;
-var GAP2 = 12;
-var HEADER_HEIGHT2 = 24;
-var COMPACT_HEIGHT = 40;
-var COMPACT_NARROW_HEIGHT = 60;
-var PERIODS_HEIGHT = 28;
-var EARLIER_HEIGHT = 36;
-var LABEL_HEIGHT2 = 18;
-var TOTAL_HEIGHT = 40;
-var CONSUMPTION_HEIGHT = 18;
-var SIDES_HEIGHT = 18;
-var ESTIMATE_HEIGHT = 118;
-var ESTIMATE_LINE_HEIGHT = 16;
-var SHARE_HEIGHT = 10;
-var AGAINST_HEIGHT = 8;
-var CHART_HEIGHT = 120;
-var CHART_PART_HEIGHT = CHART_HEIGHT + 18 + 16;
-var CHART_LEAST_HEIGHT = 76;
-var LEGEND_HEIGHT = 20;
-var LIST_HEIGHT = 48;
-var UtilityCostCard = class extends i4 {
+var DASH2 = "\u2013";
+var total = (segments) => segments.reduce((sum2, segment) => sum2 + segment.value, 0);
+var UtilityCostCard = class extends SiteCard {
   constructor() {
     super();
+    /** The site's known prices, which tell whether an hour has parts and divide one into them. */
+    this.known = [];
+    this.pricesAsked = 0;
     this.offset = 0;
-    this.filled = 0;
-    this.topped = false;
+    this.listed = 0;
+    /** Whether the latest press was a finger's, as not every browser tells it of a click. */
+    this.touching = false;
     this.statistics = new StatisticsCache();
-    /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
-    this.reads = 0;
-    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
-    this.headroom = 0;
-    this.reaches = false;
     new ScrollFade(
       this,
-      () => this.held() ? [...this.renderRoot.querySelectorAll(".list")] : [],
-      () => scrollIndicator(this.config ?? {}, DEFAULT_SCROLL_INDICATOR)
+      () => this.renderRoot.querySelectorAll(".look-scroll"),
+      () => "both"
     );
   }
   static getConfigElement() {
     return document.createElement("utility-cost-card-editor");
   }
-  /** The first site there is, so the card picker's preview shows a bill. */
-  static async getStubConfig(hass) {
-    try {
-      const entries = await hass?.callWS?.({ type: "config_entries/get", domain: DOMAIN });
-      return entries?.length ? { site: entries[0].entry_id } : {};
-    } catch {
-      return {};
-    }
+  static getStubConfig(hass) {
+    return firstSite(hass);
   }
   setConfig(config) {
-    const fail = (key) => new Error(translate(browserLanguage(), `common.${key}`));
     if (!config) {
-      throw fail("invalid_configuration");
+      this.fail("invalid_configuration");
     }
-    if (!validHeight(config)) {
-      throw fail("invalid_height");
-    }
-    if (!validRowStep(config)) {
-      throw fail("invalid_row_step");
-    }
-    if (!validScrollIndicator(config)) {
-      throw fail("invalid_scroll_indicator");
-    }
+    const list = this.hasList(config);
+    this.checkShared(config, COST_LAYOUTS, [], rowsFor(costHeight(config, false, list, "least") + (list ? LIST_LEAST : 0)));
     if (config.period != null && !PERIODS.includes(config.period)) {
-      throw fail("invalid_period");
+      this.fail("invalid_period");
     }
     if (config.tax != null && !TAX_MODES.includes(config.tax)) {
-      throw fail("invalid_tax");
+      this.fail("invalid_tax");
     }
     if (config.lines != null && !LINES.includes(config.lines)) {
-      throw fail("invalid_lines");
+      this.fail("invalid_lines");
     }
     if (SOFT_MAXES.some((key) => config[key] != null && !(Number.isFinite(config[key]) && config[key] > 0))) {
-      throw fail("invalid_soft_max");
+      this.fail("invalid_soft_max");
     }
     if (config.site !== this.config?.site) {
       this.site = void 0;
@@ -3563,92 +4836,95 @@ var UtilityCostCard = class extends i4 {
       this.failed = void 0;
       this.picked = void 0;
       this.offset = 0;
+      this.known = [];
+      this.pricesAsked = 0;
       this.statistics.clear();
     }
     this.config = config;
   }
-  /** In units of 50 px, for a masonry view. */
-  getCardSize() {
-    return heightCardSize(this.config ?? {}, Math.ceil(this.minimumHeight() / 50), this.minimumHeight());
-  }
-  /** The chart's bars and the bill's amounts need about a phone's section, so the card takes a whole section. */
-  getGridOptions() {
-    return { columns: 12, min_columns: this.narrowable() ? 6 : 12, rows: "auto", min_rows: gridMinRows(this.minimumHeight()) };
-  }
-  /** Whether the card fits in half a section: with the one-row head and neither a chart nor a bill, which need the width. */
-  narrowable() {
-    const config = this.config;
-    const full = shows(config, "show_periods") || shows(config, "show_earlier");
-    return !full && !shows(config, "show_chart") && !shows(config, "show_bill");
-  }
-  /** The columns the card has in a sections view: 12, a whole section, unless the layout tab gave it fewer. */
-  columns() {
-    const config = this.config;
-    const columns = config?.grid_options ? config.grid_options.columns : config?.layout_options?.grid_columns;
-    const older = !config?.grid_options;
-    return typeof columns === "number" ? columns * (older ? 3 : 1) : 12;
-  }
   connectedCallback() {
     super.connectedCallback();
     this.timer = window.setInterval(() => void this.read(), REFRESH_MS);
-    if (this.hasUpdated) {
-      void this.read();
-    }
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     window.clearInterval(this.timer);
-    this.resizes?.disconnect();
-    cancelAnimationFrame(this.frame ?? 0);
-  }
-  /** Home Assistant hands over a new `hass` on every state change, none of which the card reads. */
-  shouldUpdate(changed) {
-    if (changed.size > 1 || !changed.has("hass")) {
-      return true;
-    }
-    const before = changed.get("hass");
-    return !before || this.language(before) !== this.language() || before.config?.time_zone !== this.hass?.config?.time_zone;
+    this.hovered = void 0;
   }
   willUpdate(changed) {
     if (changed.has("config") || changed.has("picked") || changed.has("offset") || changed.has("hass") && !changed.get("hass")) {
       void this.read();
     }
   }
-  render() {
-    if (!this.hass || !this.config) {
-      return A;
-    }
-    const message = !this.config.site ? "no_site" : this.failed ?? (this.site && this.view ? void 0 : "");
-    if (message !== void 0) {
-      return b2`<ha-card class=${this.cardClass()} style=${this.cardStyle()}
-                ><div class="content"><div class="part message">${message ? this.text(`common.${message}`) : A}</div></div></ha-card
-            >`;
-    }
-    const site = this.site;
-    const view = this.view;
-    const config = this.config;
-    const bill = shown(site, view.ledger, view.period, this.options());
-    const entries = !shows(config, "show_bill") && shows(config, "show_legend") ? this.legend(site, bill) : A;
-    const chart = shows(config, "show_chart") ? this.chart(site, view, entries) : A;
-    const full = shows(config, "show_periods") || shows(config, "show_earlier");
-    return b2`
-            <ha-card class=${this.cardClass()} style=${this.cardStyle()}>
-                <div class="content">
-                    ${full ? this.header(site, view, bill) : this.compact(site, view, bill)}
-                    ${full && shows(config, "show_estimate") && this.boxed() ? this.estimate(site, view, bill) : A}
-                    ${shows(config, "show_share") ? this.share(site, bill) : A} ${chart}
-                    ${shows(config, "show_bill") ? this.bill(site, bill) : entries !== A && chart === A ? b2`<div class="part list legend">${entries}</div>` : A}
-                </div>
-            </ha-card>
-        `;
+  adopt(other) {
+    this.site = other.site;
+    this.view = other.view;
+    this.known = other.known;
+    this.pricesAsked = other.pricesAsked;
   }
-  updated() {
-    const card = this.renderRoot.querySelector("ha-card");
-    if (card && this.isConnected) {
-      this.resizes?.observe(card);
-      this.measureSoon();
-    }
+  touchedElsewhere() {
+    this.hovered = void 0;
   }
+  // ---- Height ----
+  /** Whether the card ends in a part as long as the site makes it: the bill, or the legend without a chart to be in. */
+  hasList(config = this.config) {
+    const legend = shows(config, "show_legend") && shows(config, "show_share") && !shows(config, "show_chart");
+    return shows(config, "show_bill") || legend;
+  }
+  /** Whether the bill has two sides, costs and income, which give the head a line and the share bar a second bar. */
+  twoSided() {
+    const hidden = this.config?.hidden_elements ?? [];
+    const left = this.site?.elements.filter((element) => !hidden.includes(element.id)) ?? [];
+    return left.some((element) => element.income) && left.some((element) => !element.income);
+  }
+  /** The card's height on whole rows, and the list's when it is longer than its most and scrolls. */
+  heights() {
+    const config = this.config ?? {};
+    const list = this.hasList();
+    const heights = filledHeights(costHeight(config, this.twoSided(), list), list ? this.listed : 0, listHeight(config));
+    return heights.list !== void 0 && heights.list >= this.listed ? { card: heights.card } : heights;
+  }
+  ownHeight() {
+    return this.heights().card;
+  }
+  leastHeight() {
+    const list = this.hasList();
+    return costHeight(this.config ?? {}, this.twoSided(), list, "least") + (list ? LIST_LEAST : 0);
+  }
+  /** The bars and the bill's amounts need about a phone's width. The compact head alone fits in half of it. */
+  leastColumns() {
+    return this.config?.layout === "compact" && !shows(this.config, "show_chart") ? 6 : 12;
+  }
+  listStyle() {
+    const height = this.held() ? void 0 : this.heights().list;
+    return height === void 0 ? A : `height: ${height}px`;
+  }
+  /** The height the list has before it scrolls. */
+  listRoom() {
+    if (!this.held()) {
+      return this.heights().list ?? Infinity;
+    }
+    const card = this.renderRoot.querySelector("ha-card")?.offsetHeight ?? 0;
+    return Math.max(card - costHeight(this.config ?? {}, this.twoSided(), true), LIST_LEAST);
+  }
+  measure() {
+    super.measure();
+    const lines = this.renderRoot.querySelector(".list > .lines");
+    lines?.style.removeProperty("--tight");
+    this.listed = lines?.offsetHeight ?? 0;
+    lines?.parentElement?.style.setProperty("--listed", `${this.listed}px`);
+    const count = lines?.querySelectorAll(".element, .item, .sum").length;
+    if (lines && count) {
+      const tight = tightened(this.listed, this.listRoom(), count);
+      if (tight) {
+        lines.style.setProperty("--tight", `${tight}px`);
+      }
+    }
+    const list = this.hasList();
+    const rest = costHeight(this.config ?? {}, this.twoSided(), list);
+    this.spread(rest + (list ? this.listed : 0), lines, count);
+  }
+  // ---- Data ----
   /** Reads the site, and the period shown with what the options need of its history. */
   async read() {
     const hass = this.hass;
@@ -3659,13 +4935,16 @@ var UtilityCostCard = class extends i4 {
     const read2 = ++this.reads;
     try {
       const site = await hass.callWS({ type: `${DOMAIN}/site`, entry_id: entry });
+      if (site.periods.hour && Date.now() - this.pricesAsked >= PRICES_MS) {
+        this.known = await this.prices(hass, entry);
+      }
       const period = this.periodOf(site);
       const wants = {
         chart: shows(this.config, "show_chart"),
         previous: shows(this.config, "show_estimate"),
         line: shows(this.config, "show_usage")
       };
-      const view = period ? await loadView(hass, this.statistics, site, entry, period, this.offset, Date.now(), wants) : void 0;
+      const view = period ? await loadView(hass, this.statistics, site, entry, period, this.offset, Date.now(), wants, this.known) : void 0;
       if (read2 !== this.reads) {
         return;
       }
@@ -3682,9 +4961,19 @@ var UtilityCostCard = class extends i4 {
       }
     }
   }
-  /** The periods the site follows, shortest first. */
+  /** The known prices. Without them the card has no hours, and the rest of it works. */
+  async prices(hass, entry) {
+    try {
+      const rows = await hass.callWS({ type: `${DOMAIN}/prices`, entry_id: entry });
+      this.pricesAsked = Date.now();
+      return rows.known ?? [];
+    } catch {
+      return this.known;
+    }
+  }
+  /** The periods the card offers, shortest first: those the site follows, an hour only when its prices change within it. */
   followed(site) {
-    return PERIODS.filter((period) => site.periods[period]);
+    return PERIODS.filter((period) => site.periods[period] && (period !== "hour" || changesWithinHour(this.known)));
   }
   /** The period picked in the card, else the configured one, else the month, else the site's longest. */
   periodOf(site) {
@@ -3704,7 +4993,137 @@ var UtilityCostCard = class extends i4 {
   pick(period) {
     this.picked = period;
     this.offset = 0;
+    this.hovered = void 0;
   }
+  step(by) {
+    this.offset += by;
+    this.hovered = void 0;
+  }
+  // ---- The layouts ----
+  render() {
+    if (!this.hass || !this.config) {
+      return A;
+    }
+    const site = this.site;
+    const view = site && this.view;
+    const bill = view && shown(site, view.ledger, view.period, this.options());
+    const layout = this.config.layout ?? "full";
+    return this.card(
+      layout === "line" ? this.row(site, view, bill) : layout === "compact" ? this.compact(site, view, bill) : this.full(site, view, bill),
+      !this.config.site ? "no_site" : this.failed
+    );
+  }
+  full(site, view, bill) {
+    const config = this.config;
+    const price = site ? this.priceNow(site) : null;
+    const said = price == null || !site ? DASH2 : this.price(site, price);
+    const [before, after] = this.text(site && sells(site) ? "card.sale" : "card.now").split("{price}");
+    const followed = site ? this.followed(site) : [];
+    return b2`${this.head(
+      shows(config, "show_price") ? b2`<span class="now"
+                      >${before}${this.tappable(site && !sells(site) ? this.sensor("site_price") : void 0, b2`<b>${said}</b>`)}${after}</span
+                  >` : A
+    )}
+        ${shows(config, "show_periods") ? this.segments(
+      followed.map((value) => ({ value, name: this.text(`periods.${value}`), icon: PERIOD_ICONS[value] })),
+      site && this.periodOf(site),
+      (period) => this.pick(period)
+    ) : A}
+        ${this.amounts(site, view, bill)} ${shows(config, "show_estimate") ? this.estimate(site, view, bill) : A}
+        ${this.below(site, view, bill)}`;
+  }
+  /** The share bar, the chart and the list, which the whole card and the compact one both end in. */
+  below(site, view, bill) {
+    const config = this.config;
+    const charted = shows(config, "show_chart");
+    const entries = !shows(config, "show_bill") && shows(config, "show_legend") && site && bill ? this.legend(site, bill) : A;
+    return b2`${shows(config, "show_share") ? this.share(bill) : A} ${charted ? this.chart(site, view, entries) : A}
+        ${shows(config, "show_bill") ? site && bill ? this.bill(site, bill) : A : entries !== A && !charted ? b2`<div class="look-scroll list" style=${this.listStyle()}><div class="lines legend">${entries}</div></div>` : A}`;
+  }
+  /** The period between the arrows to the ones before and after it, its total and what was consumed. */
+  amounts(site, view, bill) {
+    const config = this.config;
+    const [label, detail] = view ? this.label(view) : [DASH2, ""];
+    const arrow = (by, icon, key, possible) => shows(config, "show_earlier") ? b2`<button
+                      type="button"
+                      class="arrow"
+                      ?disabled=${!possible}
+                      title=${this.text(key)}
+                      aria-label=${this.text(key)}
+                      @click=${() => this.step(by)}
+                  >
+                      <ha-icon .icon=${icon}></ha-icon>
+                  </button>` : A;
+    const fees = bill ? this.fees(bill) : void 0;
+    return b2`<div class="amounts">
+            ${arrow(-1, "mdi:chevron-left", "card.earlier", view?.earlier)}
+            <div class="amount">
+                <div class="period">${label}${detail ? b2`<span>${detail}</span>` : A}</div>
+                <div>
+                    ${this.tappable(view && this.sensor(`site_total_${view.period}`), bill ? this.money(bill.total) : DASH2, "big total", fees)}
+                </div>
+                ${shows(config, "show_consumption") ? b2`<div class="facts">
+                              ${site && view && bill ? this.consumption(site, view, bill) : DASH2}${fees ? b2`<span class="fees"> · ${fees}</span>` : A}
+                          </div>` : A}
+                ${this.twoSided() ? b2`<div class="facts sides">${bill ? this.sides(bill) : A}</div>` : A}
+            </div>
+            ${arrow(1, "mdi:chevron-right", "card.later", view && !view.current)}
+        </div>`;
+  }
+  used(site, view) {
+    return this.quantity(site, view.ledger.consumption);
+  }
+  quantity(site, used) {
+    return `${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}`;
+  }
+  consumption(site, view, bill) {
+    const paid = averagePrice(site, bill, view.ledger.consumption);
+    return b2`${sells(site) ? `${this.text("card.sold")} ` : A}${this.tappable(site.meter?.entity, b2`<b>${this.used(site, view)}</b>`)}${paid === void 0 ? A : b2` · ${this.text("card.average_short").replace("{price}", "")}<b>${this.price(site, paid)}</b>`}`;
+  }
+  /** The two sides of a bill that has both, the side that counts up first, positive and with tax unless it is left out. */
+  sides(bill) {
+    const [up, down] = this.options().positive === "costs" ? ["card.costs", "card.income"] : ["card.income", "card.costs"];
+    return [
+      this.text(up).replace("{amount}", this.money(total(bill.segments))),
+      this.text(down).replace("{amount}", this.money(total(bill.against)))
+    ].join(" \xB7 ");
+  }
+  compact(site, view, bill) {
+    const config = this.config;
+    const guess = site && view && bill && shows(config, "show_estimate") ? this.estimated(site, view, bill) : void 0;
+    const [before, after] = this.text("card.estimate_short").split("{amount}");
+    return b2`${this.head(
+      this.tappable(
+        view && this.sensor(`site_total_${view.period}`),
+        bill ? this.money(bill.total) : DASH2,
+        "big total",
+        bill ? this.fees(bill) : void 0
+      )
+    )}
+            <div class="look-sub">
+                ${view ? this.label(view)[0] : DASH2}${site && view && shows(config, "show_consumption") ? b2` · ${this.tappable(site.meter?.entity, b2`<b>${this.used(site, view)}</b>`)}` : A}${guess ? b2` · ${before}<b>${this.money(guess.total)}</b>${after}` : A}
+            </div>
+            ${this.below(site, view, bill)}`;
+  }
+  row(site, view, bill) {
+    const config = this.config;
+    if (!site || !view || !bill) {
+      return this.line(DASH2, []);
+    }
+    const guess = shows(config, "show_estimate") ? this.estimated(site, view, bill) : void 0;
+    return this.line(this.money(bill.total), [
+      { long: this.label(view, true)[0] },
+      ...shows(config, "show_consumption") ? [{ long: this.used(site, view), short: this.used(site, view), icon: "mdi:gauge", minor: true }] : [],
+      ...guess ? [
+        {
+          long: this.text("card.estimate_short").replace("{amount}", this.money(guess.total)),
+          short: this.money(guess.total),
+          icon: "mdi:finance"
+        }
+      ] : []
+    ]);
+  }
+  // ---- The parts ----
   /**
    * The price per unit now, in the price unit: what the site's own meter costs, or on a site that sells, what its income
    * elements pay. None while a price isn't known.
@@ -3714,176 +5133,26 @@ var UtilityCostCard = class extends i4 {
       return site.prices.total;
     }
     const prices = site.elements.filter((element) => element.income).map((element) => site.prices[element.id]);
-    return prices.length && prices.every((price) => price != null) ? prices.reduce((sum, price) => sum + price, 0) : null;
-  }
-  /** The two sides of a bill that has both, the side that counts up first, positive and with tax unless it is left out. */
-  sides(site, bill) {
-    if (!bill.against.length) {
-      return A;
-    }
-    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
-    const [up, down] = this.options().positive === "costs" ? ["card.costs", "card.income"] : ["card.income", "card.costs"];
-    return b2`<div class="sides">
-            ${this.text(up).replace("{amount}", this.money(site, sum(bill.segments)))} ·
-            ${this.text(down).replace("{amount}", this.money(site, sum(bill.against)))}
-        </div>`;
-  }
-  header(site, view, bill) {
-    const config = this.config;
-    const price = this.priceNow(site);
-    const [label, detail] = this.label(view);
-    const followed = this.followed(site);
-    const fees = this.fees(site, bill);
-    return b2`
-            <div class="part header">
-                <ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon>
-                <span class="name" title=${this.heading(site)}>${this.heading(site)}</span>
-                ${shows(config, "show_price") && price != null ? b2`<span class="price"
-                              ><span class="price-label">${this.text(sells(site) ? "card.sale_now" : "card.price_now")} </span
-                              ><b>${this.price(site, price)}</b></span
-                          >` : A}
-            </div>
-            ${shows(config, "show_periods") && followed.length > 1 ? b2`<div class="part periods" role="group">
-                          ${followed.map(
-      (period) => b2`<button
-                                      type="button"
-                                      class=${period === view.period ? "on" : ""}
-                                      aria-pressed=${period === view.period}
-                                      @click=${() => this.pick(period)}
-                                  >
-                                      ${this.text(`periods.${period}`)}
-                                  </button>`
-    )}
-                      </div>` : A}
-            ${shows(config, "show_earlier") ? b2`<div class="part earlier">
-                          <button
-                              type="button"
-                              ?disabled=${!view.earlier}
-                              title=${this.text("card.earlier")}
-                              aria-label=${this.text("card.earlier")}
-                              @click=${() => this.offset -= 1}
-                          >
-                              <ha-icon icon="mdi:chevron-left"></ha-icon>
-                          </button>
-                          <div class="label">${label}<small>${detail}</small></div>
-                          <button
-                              type="button"
-                              ?disabled=${view.current}
-                              title=${this.text("card.later")}
-                              aria-label=${this.text("card.later")}
-                              @click=${() => this.offset += 1}
-                          >
-                              <ha-icon icon="mdi:chevron-right"></ha-icon>
-                          </button>
-                      </div>` : b2`<div class="part plain-label">${label}</div>`}
-            <div class="part amount">
-                <div class="total-row">
-                    <div class="total">${this.money(site, bill.total)}</div>
-                    ${fees ? (
-      // On a narrow card the text is cut, and its title still has it whole.
-      b2`<small class="fees" title=${fees}>${fees}</small>`
-    ) : A}
-                </div>
-                ${shows(config, "show_consumption") ? b2`<div class="consumption">${this.consumption(site, view, bill)}</div>` : A}
-                ${this.sides(site, bill)} ${shows(config, "show_estimate") && !this.boxed() ? this.estimateLine(site, view, bill) : A}
-            </div>
-        `;
-  }
-  /** Without the period switch and the earlier periods, the whole head is one row. */
-  compact(site, view, bill) {
-    const config = this.config;
-    const guess = shows(config, "show_estimate") ? this.estimated(site, view, bill) : void 0;
-    const averages = shows(config, "show_consumption");
-    const short = (value) => averages && value !== void 0 ? this.text("card.average_short").replace("{price}", this.price(site, value)) : void 0;
-    const paid = averagePrice(site, bill, view.ledger.consumption);
-    const price = shows(config, "show_price") ? this.priceNow(site) : void 0;
-    const flat = averages && this.samePrice(paid, price);
-    const average = flat ? void 0 : short(paid);
-    const [nowBefore, nowAfter] = this.text("card.now").split("{price}");
-    const now = price == null ? void 0 : flat ? b2`<span>${this.price(site, price)}</span>` : b2`<span class="now ${average ? "" : "alone"}"
-                        >${nowBefore}${this.number(price, 2)}<span class="unit"> ${site.price_unit}</span>${nowAfter}</span
-                    >`;
-    const said = price == null ? void 0 : flat ? this.price(site, price) : `${nowBefore}${this.price(site, price)}${nowAfter}`;
-    const whole = guess && averages ? this.estimatedAverage(site, view) : void 0;
-    const [before, after] = this.text("card.estimate_short").split("{amount}");
-    const [label, , brief] = this.label(view);
-    const period = brief ? b2`<span class="long">${label}</span><span class="brief">${brief}</span>` : label;
-    return b2`<div class="part compact">
-            <div class="badge"><ha-icon .icon=${ICONS[site.utility ?? ""] ?? ICONS.other}></ha-icon></div>
-            <div class="names">
-                <b title=${this.heading(site)}>${this.heading(site)}</b>
-                <span class="period">${period}</span>
-            </div>
-            ${guess ? b2`<div class="guess">
-                          <span>${before}<b>${this.money(site, guess.total, 0)}</b>${after}</span>
-                          <small>${this.samePrice(whole, paid) ? A : short(whole) ?? A}</small>
-                      </div>` : A}
-            <div class="value">
-                <span title=${this.fees(site, bill) ?? A}>${this.money(site, bill.total)}</span>
-                <small title=${[average, said].filter(Boolean).join(" \xB7 ")}
-                    >${average ? b2`<span>${average}</span>` : A}${now ?? A}</small
-                >
-            </div>
-        </div>`;
+    return prices.length && prices.every((price) => price != null) ? prices.reduce((sum2, price) => sum2 + price, 0) : null;
   }
   /** When the period under way gets its estimate, as the card says it, while the site's history is too short for one. */
   estimateFrom(view) {
     if (view.estimateFrom === void 0) {
       return void 0;
     }
-    const format = (at2, options2) => new Intl.DateTimeFormat(this.language(), { ...options2, timeZone: this.zone() }).format(at2);
     const day = periodStart("day", view.estimateFrom, this.zone());
     const at = day < view.estimateFrom ? shift("day", day, 1, this.zone()) : day;
-    const thisYear = format(at, { year: "numeric" }) === format(Date.now(), { year: "numeric" });
+    const thisYear = this.format(at, { year: "numeric" }) === this.format(Date.now(), { year: "numeric" });
     const options = { day: "numeric", month: "numeric", ...thisYear ? {} : { year: "numeric" } };
-    return this.text("card.estimate_from").replace("{date}", format(at, options));
+    return this.text("card.estimate_from").replace("{date}", this.format(at, options));
   }
   /**
    * What the period's total holds in fixed fees, as the card says it, or undefined when it holds none. The chart's bars
    * leave out a fee whose period is longer than a bar's, so this tells the total and the bars apart.
    */
-  fees(site, bill) {
-    const fees = bill.elements.flatMap((element) => element.items).filter((item) => item.item.kind === "fixed_fee").reduce((sum, item) => sum + item.value, 0);
-    return Math.abs(fees) > 5e-3 ? this.text("card.includes_fees").replace("{amount}", this.money(site, fees)) : void 0;
-  }
-  /** Whether two prices per unit read the same as the card shows them. */
-  samePrice(one, other) {
-    return one != null && other != null && this.number(one, 2) === this.number(other, 2);
-  }
-  /** The average price of the whole period as estimated: this one so far and the rest as estimated. */
-  estimatedAverage(site, view) {
-    const whole = add(add(emptyLedger(), view.ledger), view.rest);
-    return averagePrice(site, shown(site, whole, view.period, this.options()), whole.consumption);
-  }
-  /**
-   * What the one-row head gives up when its texts don't fit: first the estimate, then the period's long name for its
-   * brief one. The price now goes by itself, wrapped onto a line that isn't shown.
-   */
-  fitHead() {
-    const head = this.renderRoot.querySelector(".compact");
-    const name = head?.querySelector(".names b");
-    const period = head?.querySelector(".period");
-    if (!head || !name || !period) {
-      return;
-    }
-    head.classList.remove("no-guess", "brief-period");
-    const cut = (element) => element.scrollWidth > element.clientWidth;
-    const now = head.querySelector(".now");
-    const average = now?.previousElementSibling;
-    if (cut(name) || cut(period) || now && average && now.offsetTop > average.offsetTop) {
-      head.classList.add("no-guess");
-    }
-    const shared = getComputedStyle(period.parentElement).flexDirection === "row";
-    if (cut(period) || shared && cut(name)) {
-      head.classList.add("brief-period");
-    }
-  }
-  consumption(site, view, bill) {
-    const used = view.ledger.consumption;
-    const paid = averagePrice(site, bill, used);
-    const average = shows(this.config, "show_price") && this.samePrice(paid, this.priceNow(site)) ? void 0 : paid;
-    const selling = sells(site);
-    return b2`${selling ? `${this.text("card.sold")} ` : A}<b>${this.number(used, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</b>${average === void 0 ? A : b2` · ${this.text("card.average").replace("{price}", "")}<b>${this.price(site, average)}</b>`}`;
+  fees(bill) {
+    const fees = bill.elements.flatMap((element) => element.items).filter((item) => item.item.kind === "fixed_fee").reduce((sum2, item) => sum2 + item.value, 0);
+    return Math.abs(fees) > 5e-3 ? this.text("card.includes_fees").replace("{amount}", this.money(fees)) : void 0;
   }
   /** The whole period's estimate, when this is the current period and the history has what its rest is counted from. */
   estimated(site, view, bill) {
@@ -3893,57 +5162,76 @@ var UtilityCostCard = class extends i4 {
     const rest = shown(site, view.rest, view.period, this.options()).total;
     return { rest, total: bill.total + rest };
   }
+  /**
+   * The period under way: its estimate with how much of it has been spent against how much of the period has passed, and
+   * the period before, at the same point and whole. An earlier one is compared with the period before it. What there is
+   * none of is a dash, so the box is always as high.
+   */
   estimate(site, view, bill) {
-    const row = (label, value, strong = false) => b2`<div class="row">
-                <span class="row-label" title=${label}>${label}</span>${strong ? b2`<b>${value}</b>` : b2`<span>${value}</span>`}
-            </div>`;
-    const previous = view.previous && shown(site, view.previous, view.period, this.options()).total;
-    const guess = this.estimated(site, view, bill);
-    if (!guess) {
-      const from = this.estimateFrom(view);
-      return previous === void 0 && !from ? A : b2`<div class="part estimate">
-                      ${from ? b2`<div class="row"><span class="row-label" title=${from}>${from}</span></div>` : A}
-                      ${previous === void 0 ? A : row(
-        this.text("card.previous"),
-        b2`${this.money(site, previous)} ${view.current ? A : this.change(bill.total, previous)}`
-      )}
-                  </div>`;
-    }
-    const rest = view.rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest");
-    const same = view.previousSame && shown(site, view.previousSame, view.period, this.options()).total;
-    return b2`<div class="part estimate">
-            ${row(this.text("card.estimate"), this.money(site, guess.total), true)}
-            <div class="progress"><i style="width: ${view.elapsed * 100}%"></i></div>
-            ${row(this.text("card.so_far"), this.money(site, bill.total))}
-            ${row(rest, `${guess.rest < 0 ? "\u2212" : "+"} ${this.money(site, Math.abs(guess.rest))}`)}
-            ${previous === void 0 || same === void 0 ? A : b2`${row(this.text("card.previous_same"), b2`${this.money(site, same)} ${this.change(bill.total, same)}`)}
-                      ${row(this.text("card.previous_whole"), this.money(site, previous))}`}
+    return b2`<div class="estimate">
+            ${site && view && bill && !view.current ? this.comparison(site, view, bill) : this.prospect(site, view, bill)}
         </div>`;
   }
-  /** The estimate as a line under the total, for a card held too low for the estimate's box. */
-  estimateLine(site, view, bill) {
-    const guess = this.estimated(site, view, bill);
-    if (guess) {
-      return b2`<div class="estimate-line">${this.text("card.estimate")} <b>${this.money(site, guess.total)}</b></div>`;
-    }
-    const from = this.estimateFrom(view);
-    if (from) {
-      return b2`<div class="estimate-line">${from}</div>`;
-    }
-    if (!view.previous) {
-      return A;
-    }
-    const previous = shown(site, view.previous, view.period, this.options()).total;
-    return b2`<div class="estimate-line">
-            ${this.text("card.previous")} <b>${this.money(site, previous)}</b> ${view.current ? A : this.change(bill.total, previous)}
+  /** A line of the box, with how the period shown differs from its figure. */
+  compared(label, value, change, title) {
+    return b2`<div class="row" title=${title ?? label}>
+            <span class="row-label">${label}</span
+            ><span class="row-value">${value ?? DASH2}${value !== void 0 && change ? b2` ${change}` : A}</span>
         </div>`;
+  }
+  /** A bar filled up to one share of its width, with a mark at another. */
+  progress(filled, mark, title) {
+    return b2`<div class="progress" title=${title ?? A}>
+            <div><i style="width: ${filled * 100}%"></i></div>
+            ${mark === void 0 ? A : b2`<u style="left: ${mark * 100}%"></u>`}
+        </div>`;
+  }
+  prospect(site, view, bill) {
+    const period = view?.period ?? this.config?.period ?? "month";
+    const of = (ledger) => site && view && ledger ? shown(site, ledger, view.period, this.options()).total : void 0;
+    const guess = site && view && bill ? this.estimated(site, view, bill) : void 0;
+    const previous = of(view?.previous);
+    const same = of(view?.previousSame);
+    const money = (value) => value === void 0 ? void 0 : this.money(value);
+    const spent = guess && bill && guess.total > 0 ? Math.min(Math.max(bill.total / guess.total, 0), 1) : 0;
+    const basis = guess && view ? `${view.rated ? this.text("card.rest_rate").replace("{days}", String(RATE_DAYS)) : this.text("card.rest")}, ${this.money(guess.rest)}` : void 0;
+    const told = guess && this.text("card.progress").replace("{spent}", this.number(spent * 100, 0)).replace("{elapsed}", this.number(view.elapsed * 100, 0));
+    return b2`${this.compared((view && this.estimateFrom(view)) ?? this.text(`estimate.${period}`), money(guess?.total), void 0, basis)}
+        ${this.progress(spent, guess && view.elapsed, told)}
+        ${this.compared(this.text(`same.${period}`), money(same), same === void 0 || !bill ? void 0 : this.change(bill.total, same))}
+        ${this.compared(this.text(`whole.${period}`), money(previous))}`;
+  }
+  /** An earlier period against the one before it: the cost, with both on one bar, the consumption and the average price. */
+  comparison(site, view, bill) {
+    const before = view.previous && shown(site, view.previous, view.period, this.options());
+    const used = view.previous?.consumption;
+    const paid = before && used !== void 0 ? averagePrice(site, before, used) : void 0;
+    const now = averagePrice(site, bill, view.ledger.consumption);
+    const most = Math.max(bill.total, before?.total ?? 0);
+    const share = (value) => most > 0 ? Math.max(value / most, 0) : 0;
+    const label = this.text(`previous.${view.period}`);
+    return b2`${this.compared(label, before && this.money(before.total), before && this.change(bill.total, before.total))}
+        ${this.progress(before ? share(bill.total) : 0, before && share(before.total), before && `${label} ${this.money(before.total)}`)}
+        ${this.compared(
+      this.text(sells(site) ? "card.previous_sold" : "card.previous_used"),
+      used === void 0 ? void 0 : this.quantity(site, used),
+      used === void 0 ? void 0 : this.change(view.ledger.consumption, used)
+    )}
+        ${this.compared(
+      this.text("card.previous_price"),
+      paid === void 0 ? void 0 : this.price(site, paid),
+      paid === void 0 || now === void 0 ? void 0 : this.change(now, paid)
+    )}`;
   }
   /**
    * How much more or less `value` is than `against`, in percent of the amount `against` is, as either can be under zero
-   * when income counts. More is worse when costs count up, and better when income does.
+   * when income counts. More is worse when costs count up, and better when income does. Nothing has no percentage.
    */
   change(value, against) {
     const percent = (value - against) / Math.abs(against) * 100;
+    if (against === 0 && value !== 0) {
+      return b2`<span class="change">${DASH2}</span>`;
+    }
     if (!Number.isFinite(percent) || Math.abs(percent) < 0.5) {
       return b2`<span class="change">${this.text("card.no_change")}</span>`;
     }
@@ -3952,20 +5240,14 @@ var UtilityCostCard = class extends i4 {
             >${percent > 0 ? "\u25B2" : "\u25BC"} ${this.number(Math.abs(percent), 0)} %</span
         >`;
   }
-  segments(site, segments, total, along, titled = true) {
-    return segments.filter((segment) => segment.value > 0).map(
-      (segment) => b2`<i
-                        title=${titled ? `${segment.name} ${this.money(site, segment.value)}` : A}
-                        style="${along}: ${segment.value / total * 100}%; background: ${segment.color}"
-                    ></i>`
-    );
+  stripes(segments, whole, along) {
+    return segments.filter((segment) => segment.value > 0).map((segment) => b2`<i style="${along}: ${segment.value / whole * 100}%; background: ${segment.color}"></i>`);
   }
-  share(site, bill) {
-    const segments = bill.segments.filter((segment) => segment.value > 0);
-    const against = bill.against.filter((segment) => segment.value > 0);
-    const sum = (parts) => parts.reduce((total, segment) => total + segment.value, 0);
-    const whole = Math.max(sum(segments), sum(against)) || 1;
-    const shares = sum(segments) || 1;
+  share(bill) {
+    const segments = (bill?.segments ?? []).filter((segment) => segment.value > 0);
+    const against = (bill?.against ?? []).filter((segment) => segment.value > 0);
+    const whole = Math.max(total(segments), total(against)) || 1;
+    const shares = total(segments) || 1;
     const side = (event) => {
       if (event.pointerType === "touch") {
         return;
@@ -3973,48 +5255,61 @@ var UtilityCostCard = class extends i4 {
       const bar = event.currentTarget.getBoundingClientRect();
       this.sharing = event.clientX - bar.left < bar.width / 2 ? "left" : "right";
     };
-    return b2`<div class="part share" @pointermove=${side} @pointerleave=${() => this.sharing = void 0}>
-            <div class="share-bar" role="img" aria-label=${this.text("card.share")}>
-                ${this.segments(site, segments, whole, "width", false)}
-            </div>
-            ${bill.against.length ? b2`<div class="share-bar against" aria-hidden="true">${this.segments(site, against, whole, "width", false)}</div>` : A}
-            ${this.sharing ? b2`<div class="tip" style="${this.sharing}: 0" aria-hidden="true">
+    return b2`<div class="share" @pointermove=${side} @pointerleave=${() => this.sharing = void 0}>
+            <div class="share-bar" role="img" aria-label=${this.text("card.share")}>${this.stripes(segments, whole, "width")}</div>
+            ${this.twoSided() ? b2`<div class="share-bar against" aria-hidden="true">${this.stripes(against, whole, "width")}</div>` : A}
+            ${this.sharing && bill ? b2`<div class="look-tip tip" style="${this.sharing}: 0" aria-hidden="true">
                           ${segments.map(
-      (segment) => b2`<span
-                                      ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
-                                      ><span
-                                          >${this.money(site, segment.value)} · ${this.number(segment.value / shares * 100, 0)} %</span
-                                      ></span
-                                  >`
+      (segment) => this.entry(segment, `${this.money(segment.value)} \xB7 ${this.number(segment.value / shares * 100, 0)} %`)
     )}
-                          ${against.map(
-      (segment) => b2`<span
-                                      ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
-                                      ><span>${this.money(site, -segment.value)}</span></span
-                                  >`
-    )}
-                          <span><span>${this.text("card.total")}</span><b>${this.money(site, bill.total)}</b></span>
+                          ${against.map((segment) => this.entry(segment, this.money(-segment.value)))}
+                          <span class="rule"><span>${this.text("card.total")}</span><b>${this.money(bill.total)}</b></span>
                       </div>` : A}
         </div>`;
   }
+  /** A line of a popup, with the colour it tells of. */
+  entry(segment, value) {
+    return b2`<span
+            ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span><span>${value}</span></span
+        >`;
+  }
+  /** The chart's frame with nothing in it, while the site is read or for a period there is no finer history of. */
+  empty(text) {
+    return b2`<div class="chart" style="flex-basis: ${this.chartBasis()}px">
+            <div class="frame">
+                <div class="look-plot bars">${text ? b2`<span class="empty">${text}</span>` : A}</div>
+            </div>
+            <div class="axis"></div>
+        </div>`;
+  }
+  chartBasis() {
+    const config = this.config;
+    return chartHeight(config.chart_rows ?? defaultCostRows(config));
+  }
   /** The bars and the line, with the legend's entries over them. */
   chart(site, view, entries) {
-    const part = PARTS[view.period];
-    if (!view.columns || !part) {
-      return A;
+    if (!site || !view) {
+      return this.empty();
     }
+    if (!view.columns) {
+      return this.empty(this.text("card.no_parts"));
+    }
+    const part = PARTS[view.period];
     const options = this.options();
-    const columns = view.columns.map((column) => ({ column, bill: shown(site, column.ledger, part, options) }));
-    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
-    const top = Math.max(...columns.map((column) => sum(column.bill.segments)), 0);
-    const bottom = Math.max(...columns.map((column) => sum(column.bill.against)), 0);
+    const columns = view.columns.map((column) => ({ column, bill: shown(site, column.ledger, part ?? "hour", options) }));
+    const leftOut = (column) => Boolean(column.partial && !column.current && !shows(this.config, "show_partial"));
+    const drawn = columns.filter(({ column }) => !leftOut(column));
+    const top = Math.max(...drawn.map((column) => total(column.bill.segments)), 0);
+    const bottom = Math.max(...drawn.map((column) => total(column.bill.against)), 0);
     const tallest = Math.max(top, bottom);
     const digits = tallest > 0 && tallest < 0.05 ? 3 : 2;
-    const rates = (view.line ?? []).filter((point) => point.end > point.start).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS4 / (point.end - point.start) }));
+    const from = view.columns.find(leftOut)?.end ?? 0;
+    const rates = (view.line ?? []).filter((point) => point.end > point.start && point.start >= from).map((point) => ({ at: (point.start + point.end) / 2, rate: point.amount * HOUR_MS4 / (point.end - point.start) }));
     const most = Math.max(...rates.map((point) => point.rate), 0);
-    const opens = Boolean(site.periods[part]) && shows(this.config, "show_periods");
-    const hovered = this.hovered === void 0 ? void 0 : columns[this.hovered];
-    const costFloor = (this.config?.cost_soft_max ?? 0) * BAR_HOURS[part];
+    const opens = part !== void 0 && this.followed(site).includes(part) && shows(this.config, "show_periods");
+    const hovered = this.hovered && columns[this.hovered.index];
+    const hours = part ? BAR_HOURS[part] : (columns[0].column.end - columns[0].column.start) / HOUR_MS4;
+    const costFloor = (this.config?.cost_soft_max ?? 0) * hours;
     const rateFloor = this.config?.consumption_soft_max ?? 0;
     const cost = twoSided(Math.max(top, costFloor), bottom);
     const above = cost.steps - cost.below;
@@ -4029,38 +5324,43 @@ var UtilityCostCard = class extends i4 {
     const rateTop = rate.step * (steps - cost.below) || 1;
     const zero = at(0);
     const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
-    const numbers = (step2, unit, kind) => step2 ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= covered * 100 || kind === "cost" && !this.reaches).map((tick, index) => ({ tick, text: `${this.number(tick * step2, decimals(step2))}${index ? "" : ` ${unit}`}` })) : [];
+    const numbers = (step, unit, kind) => step ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= covered * 100 || kind === "cost" && !this.reaches).map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` })) : [];
     const costNumbers = numbers(cost.step, currency, "cost");
     const rateNumbers = most > 0 ? numbers(rate.step, this.rateUnit(site), "rate") : [];
     const costRoom = cost.step ? ticks.filter((tick) => tick > 0).map((tick) => this.number(tick * cost.step, decimals(cost.step))) : [];
     const side = (shown2, kind) => b2`<div class="numbers ${kind}" aria-hidden="true">
                 ${kind === "cost" ? b2`<i data-room=${numbersRoom(costRoom, currency)}></i>` : A}
-                ${shown2.map(({ tick, text }) => b2`<span style="top: ${`min(${100 - at(tick)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${text}</span>`)}
+                ${shown2.map(({ tick, text }) => b2`<span class="look-plate" style="top: ${`min(${100 - at(tick)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${text}</span>`)}
             </div>`;
     const dense = columns.length > DENSE_FROM2;
     const gap = dense ? 1 : 2;
-    return b2`<div class="part chart">
-            <div class="plot">
+    return b2`<div class="chart" style="flex-basis: ${this.chartBasis()}px">
+            <div class="frame">
                 <div
-                    class="bars ${dense ? "dense" : ""}"
+                    class="look-plot bars ${dense ? "dense" : ""}"
                     role="group"
                     aria-label=${this.text("card.chart")}
+                    @pointerdown=${(event) => this.touching = event.pointerType === "touch"}
                     @pointermove=${(event) => this.hover(event, columns.length)}
-                    @pointerleave=${() => this.hovered = void 0}
+                    @pointerleave=${(event) => {
+      if (event.pointerType !== "touch") {
+        this.hovered = void 0;
+      }
+    }}
                 >
                     ${ticks.filter((tick) => at(tick) > 0.01 && at(tick) < 99.99).map((tick) => b2`<i class="grid ${tick === 0 ? "zero" : ""}" style="bottom: ${at(tick)}%"></i>`)}
                     ${columns.map(({ column, bill: columnBill }, index) => {
-      const edge = index === 0 ? "first" : index === columns.length - 1 ? "last" : "";
-      const label = `${this.columnLabel(part, column)} ${this.money(site, columnBill.total, digits)}`;
-      const bars = column.future ? A : cost.below ? this.stacks(site, columnBill, costTop, zero) : this.segments(site, columnBill.segments, costTop, "height", false);
+      const label = `${this.columnLabel(part, column)} ${this.money(columnBill.total, digits)}`;
+      const state = `${column.current ? "current" : ""} ${this.hovered?.index === index ? "lit" : ""}`;
+      const bars = column.future || leftOut(column) ? A : cost.below ? this.stacks(columnBill, costTop, zero) : this.stripes(columnBill.segments, costTop, "height");
       return opens && !column.future ? b2`<button
                                   type="button"
-                                  class="column ${edge} ${column.current ? "current" : ""}"
+                                  class="column ${state}"
                                   aria-label=${label}
-                                  @click=${() => this.open(part, column.start)}
+                                  @click=${() => this.press(index, () => this.open(part, column.start))}
                               >
                                   ${bars}
-                              </button>` : b2`<div class="column ${edge} ${column.current ? "current" : ""}" role="img" aria-label=${label}>
+                              </button>` : b2`<div class="column ${state}" role="img" aria-label=${label} @click=${() => this.press(index)}>
                                   ${bars}
                               </div>`;
     })}
@@ -4077,63 +5377,69 @@ var UtilityCostCard = class extends i4 {
                                   />
                               </svg>` : A}
                     ${side(costNumbers, "cost")}${side(rateNumbers, "rate")}
-                    ${entries === A ? A : b2`<div class="legend inside">${entries}</div>`}
-                    ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered / columns.length) : A}
+                    ${entries === A ? A : b2`<div class="look-plate look-legend">${entries}</div>`}
                 </div>
+                ${hovered ? this.tip(site, part, hovered.column, hovered.bill, digits, this.hovered.index / columns.length, opens) : A}
             </div>
-            <div class="axis-row">
-                <div class="axis">
-                    ${this.axis(view, part).map((entry) => {
+            <div class="axis">
+                ${this.axis(view).map((entry) => {
       const middle = `(100% + ${gap}px) * ${((entry.place + 0.5) / columns.length).toFixed(4)} - ${gap / 2}px`;
       const half = `${(entry.label.length * 0.55).toFixed(2)}ch`;
       return b2`<span style="left: ${`clamp(${half}, ${middle}, 100% - ${half})`}">${entry.label}</span>`;
     })}
-                </div>
             </div>
         </div>`;
   }
   /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */
-  stacks(site, bill, span, zero) {
-    const sum = (segments) => segments.reduce((total, segment) => total + segment.value, 0);
-    const up = sum(bill.segments);
-    const down = sum(bill.against);
+  stacks(bill, span, zero) {
+    const sum2 = (segments) => segments.reduce((total2, segment) => total2 + segment.value, 0);
+    const up = sum2(bill.segments);
+    const down = sum2(bill.against);
     return b2`<span class="stack up" style="bottom: ${zero}%; height: ${up / span * 100}%"
-                >${this.segments(site, bill.segments, up || 1, "height", false)}</span
+                >${this.stripes(bill.segments, up || 1, "height")}</span
             ><span class="stack down" style="top: ${100 - zero}%; height: ${down / span * 100}%"
-                >${this.segments(site, bill.against, down || 1, "height", false)}</span
+                >${this.stripes(bill.against, down || 1, "height")}</span
             >${up > 0 && down > 0 ? b2`<i class="net" style="bottom: ${zero + (up - down) / span * 100}%"></i>` : A}`;
   }
-  /** What the bar under the pointer holds: its cost by element and its consumption. */
-  tip(site, part, column, bill, digits, across) {
+  /** What the bar pointed at holds: its cost by element, its consumption and what that cost on average. */
+  tip(site, part, column, bill, digits, across, opens) {
     const segments = [
       ...bill.segments.filter((segment) => segment.value > 0),
       ...bill.against.filter((segment) => segment.value > 0).map((segment) => ({ ...segment, value: -segment.value }))
     ];
     const used = column.ledger.consumption;
+    const paid = averagePrice(site, bill, used);
     const side = across < 0.5 ? `left: ${(across + 1 / 48) * 100}%` : `right: ${(1 - across + 1 / 48) * 100}%`;
-    return b2`<div class="tip" style=${side} aria-hidden="true">
+    return b2`<div class="look-tip tip" style=${side} aria-hidden="true">
             <b>${this.columnLabel(part, column)}</b>
-            <span><span>${this.text("card.total")}</span><b>${this.money(site, bill.total, digits)}</b></span>
-            ${segments.length > 1 ? segments.map(
-      (segment) => b2`<span
-                                  ><span><i class="dot" style="background: ${segment.color}"></i>${segment.name}</span
-                                  ><span>${this.money(site, segment.value, digits)}</span></span
-                              >`
-    ) : A}
+            ${segments.length > 1 ? segments.map((segment) => this.entry(segment, this.money(segment.value, digits))) : A}
+            <span class=${segments.length > 1 ? "rule" : ""}
+                ><span>${this.text("card.total")}</span><b>${this.money(bill.total, digits)}</b></span
+            >
             ${column.future || !shows(this.config, "show_usage") ? A : b2`<span
                           ><span>${this.text(sells(site) ? "card.sold_total" : "card.used")}</span
                           ><span>${this.number(used, 0, used < 10 ? 2 : 1)}${site.unit ? ` ${site.unit}` : ""}</span></span
                       >`}
+            ${paid === void 0 ? A : b2`<span><span>${this.text("card.average_price")}</span><span>${this.price(site, paid)}</span></span>`}
+            ${opens && !column.future && this.hovered?.touch ? b2`<em>${this.text("card.open_again")}</em>` : A}
         </div>`;
   }
-  /** Follows a mouse or a pen over the bars. A finger's touch opens the bar instead. */
+  /** Follows a mouse or a pen over the bars. A finger presses them instead. */
   hover(event, count) {
     if (event.pointerType === "touch") {
       return;
     }
-    const plot = event.currentTarget.getBoundingClientRect();
-    const index = Math.floor((event.clientX - plot.left) / plot.width * count);
-    this.hovered = index >= 0 && index < count ? index : void 0;
+    this.hovered = { index: Math.floor(alongBars(event) * count), touch: false };
+  }
+  /** A press on a bar opens its period. A finger has no hover, so its first press shows the popup and the second opens. */
+  press(index, open) {
+    const touch = this.touching;
+    this.touching = false;
+    if (touch && !(this.hovered?.touch && this.hovered.index === index)) {
+      this.hovered = { index, touch };
+      return;
+    }
+    open?.();
   }
   /** Where a moment is along the bars, in bars from the left, by its share of the bar it is in. */
   across(columns, at) {
@@ -4144,10 +5450,9 @@ var UtilityCostCard = class extends i4 {
   /** Shows the period a bar stands for: a day's hour, a week's or a month's day, a year's month. */
   open(part, start) {
     const zone = this.zone();
-    const span = { hour: HOUR_MS4, day: 24 * HOUR_MS4, month: BAR_HOURS.month * HOUR_MS4 }[part];
     this.hovered = void 0;
     this.picked = part;
-    this.offset = Math.round((periodStart(part, start, zone) - periodStart(part, Date.now(), zone)) / span);
+    this.offset = Math.round((periodStart(part, start, zone) - periodStart(part, Date.now(), zone)) / (BAR_HOURS[part] * HOUR_MS4));
   }
   /** The unit of consumption per hour. An energy's hours cancel out, so kWh an hour is kW. */
   rateUnit(site) {
@@ -4159,39 +5464,39 @@ var UtilityCostCard = class extends i4 {
     const mode = this.options().tax;
     const several = this.several(site, bill);
     const rates = [...new Set(bill.elements.map((element) => element.element.tax).filter((rate) => rate > 0))];
-    return b2`<div class="part list bill">
-            ${bill.elements.map(
+    return b2`<div class="look-scroll list bill" style=${this.listStyle()}>
+            <div class="lines">
+                ${bill.elements.map(
       (element) => b2`
-                    ${several ? b2`<div class="element">
-                                  <span class="line-name" title=${element.element.name}
-                                      ><i class="dot" style="background: ${element.color}"></i>${element.element.name}</span
-                                  ><span>${this.money(site, element.value)}</span>
-                              </div>` : A}
-                    ${listed(element, config.lines ?? "all").map(
+                        ${several ? b2`<div class="element">
+                                      <span class="line-name" title=${element.element.name}
+                                          ><i class="dot" style="background: ${element.color}"></i>${element.element.name}</span
+                                      ><span>${this.money(element.value)}</span>
+                                  </div>` : A}
+                        ${listed(element, config.lines ?? "all").map(
         (item) => b2`<div class="item ${several ? "" : "flat"}">
-                                <span class="line-name" title=${item.item.name}
-                                    >${item.color ? b2`<i class="dot" style="background: ${item.color}"></i>` : A}${item.item.name}</span
-                                ><span>${this.money(site, item.value)}</span>
-                            </div>`
+                                    <span class="line-name" title=${item.item.name}
+                                        >${item.color ? b2`<i class="dot" style="background: ${item.color}"></i>` : A}${item.item.name}</span
+                                    ><span>${this.money(item.value)}</span>
+                                </div>`
       )}
-                `
+                    `
     )}
-            <div class="rule"></div>
-            ${mode === "separate" && bill.tax !== 0 ? b2`<div class="sum">
-                              <span>${this.text("card.before_tax")}</span><span>${this.money(site, bill.beforeTax)}</span>
-                          </div>
-                          <div class="sum">
-                              <span
-                                  >${rates.length === 1 ? this.text("card.tax_rate").replace("{rate}", this.number(rates[0], 0, 2)) : this.text("card.tax")}</span
-                              ><span>${this.money(site, bill.tax)}</span>
+                <div class="rule"></div>
+                ${mode === "separate" && bill.tax !== 0 ? b2`<div class="sum"><span>${this.text("card.before_tax")}</span><span>${this.money(bill.beforeTax)}</span></div>
+                              <div class="sum">
+                                  <span
+                                      >${rates.length === 1 ? this.text("card.tax_rate").replace("{rate}", this.number(rates[0], 0, 2)) : this.text("card.tax")}</span
+                                  ><span>${this.money(bill.tax)}</span>
+                              </div>` : A}
+                <div class="sum big">
+                    <span>${this.text(mode === "none" && bill.tax !== 0 ? "card.total_before_tax" : "card.total")}</span
+                    ><span>${this.money(bill.total)}</span>
+                </div>
+                ${mode === "included" && bill.tax !== 0 ? b2`<div class="sum small">
+                              <span>${this.text("card.of_which_tax")}</span><span>${this.money(bill.tax)}</span>
                           </div>` : A}
-            <div class="sum big">
-                <span>${this.text(mode === "none" && bill.tax !== 0 ? "card.total_before_tax" : "card.total")}</span
-                ><span>${this.money(site, bill.total)}</span>
             </div>
-            ${mode === "included" && bill.tax !== 0 ? b2`<div class="sum small">
-                          <span>${this.text("card.of_which_tax")}</span><span>${this.money(site, bill.tax)}</span>
-                      </div>` : A}
         </div>`;
   }
   /** Whether the bill is told by element: with more than one, or with removed items, which must not pass for the site's own. */
@@ -4207,544 +5512,136 @@ var UtilityCostCard = class extends i4 {
       ...this.several(site, bill) ? [{ name: element.element.name, value: element.value, color: element.color }] : [],
       ...element.items.filter((item) => item.color).map((item) => ({ name: item.item.name, value: item.value, color: item.color }))
     ]);
-    if (!entries.length) {
-      return A;
-    }
-    return b2`${entries.map(
+    return entries.length ? b2`${entries.map(
       (entry) => b2`<span
-                    ><i class="dot" style="background: ${entry.color}"></i><span>${entry.name}</span> ${this.money(site, entry.value)}</span
-                >`
-    )}`;
+                          ><i class="dot" style="background: ${entry.color}"></i
+                          ><span class="legend-name">${entry.name}</span>${this.money(entry.value)}</span
+                      >`
+    )}` : A;
   }
-  /** The period's name, what is said under it, and for a month a brief name for where the long one doesn't fit. */
-  label(view) {
-    const date = (at, options) => new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+  // ---- Texts ----
+  /** The period's name and what is said beside it. `within` a sentence a name has no capital of its own. */
+  label(view, within2 = false) {
     const day = { weekday: "short", day: "numeric", month: "numeric" };
+    const named = (key) => within2 ? this.text(key).toLocaleLowerCase(this.language()) : this.text(key);
     switch (view.period) {
       case "hour": {
         const time = (at) => clock(at, this.language(), this.zone());
-        return [`${time(view.from)}\u2013${time(view.to)}`, date(view.from, day)];
+        return [`${time(view.from)}\u2013${time(view.to)}`, this.format(view.from, day)];
       }
-      case "day":
-        if (this.offset === 0 || this.offset === -1) {
-          return [this.text(this.offset === 0 ? "card.today" : "card.yesterday"), date(view.from, day)];
-        }
-        return [date(view.from, { ...day, year: "numeric" }), ""];
+      case "day": {
+        const back = Math.round((periodStart("day", Date.now(), this.zone()) - view.from) / (24 * HOUR_MS4));
+        return back === 0 || back === 1 ? [named(back ? "card.yesterday" : "card.today"), this.format(view.from, day)] : [this.format(view.from, { ...day, year: "numeric" }), ""];
+      }
       case "week": {
         const short = { day: "numeric", month: "numeric" };
         return [
-          this.text("card.week").replace("{number}", String(weekNumber(view.from, this.zone()))),
-          `${date(view.from, short)}\u2013${date(view.to - 1, short)}`
+          named("card.week").replace("{number}", String(weekNumber(view.from, this.zone()))),
+          `${this.format(view.from, short)}\u2013${this.format(view.to - 1, short)}`
         ];
       }
       case "month": {
-        const month = date(view.from, { month: "long", year: "numeric" });
-        return [
-          month.charAt(0).toUpperCase() + month.slice(1),
-          "",
-          `${date(view.from, { month: "numeric" })}/${date(view.from, { year: "numeric" })}`
-        ];
+        const month = this.format(view.from, { month: "long", year: "numeric" });
+        return [within2 ? month : this.capital(month), ""];
       }
       default:
-        return [date(view.from, { year: "numeric" }), ""];
+        return [this.format(view.from, { year: "numeric" }), ""];
     }
   }
+  capital(text) {
+    return text.charAt(0).toLocaleUpperCase(this.language()) + text.slice(1);
+  }
   columnLabel(part, column) {
-    const date = (at, options) => new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
-    if (part === "hour") {
+    if (part === void 0 || part === "hour") {
       const time = (at) => clock(at, this.language(), this.zone());
       return `${time(column.start)}\u2013${time(column.end)}`;
     }
-    if (part === "month") {
-      const month = date(column.start, { month: "long", year: "numeric" });
-      return month.charAt(0).toUpperCase() + month.slice(1);
-    }
-    return date(column.start, { weekday: "short", day: "numeric", month: "numeric" });
+    return part === "month" ? this.capital(this.format(column.start, { month: "long", year: "numeric" })) : this.format(column.start, { weekday: "short", day: "numeric", month: "numeric" });
   }
   /**
-   * A few labels under the bars, each with the place of the bar it is under: every sixth hour of a day, weekdays, days
-   * of a month, every other month of a year.
+   * A few labels under the bars, each with the place of the bar it is under: an hour's slots, every sixth hour of a day,
+   * weekdays, days of a month, every other month of a year.
    */
-  axis(view, part) {
+  axis(view) {
     const columns = view.columns ?? [];
-    const format = (options) => new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() });
-    const under = (place, label2) => ({ place, label: label2 });
-    if (part === "hour") {
-      const hour = new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone: this.zone() });
-      return columns.map((column, place) => under(place, String(Number(hour.format(column.start))))).filter((entry) => Number(entry.label) % 6 === 0 || entry.place === columns.length - 1);
+    const under = (label) => columns.map((column, place) => ({ place, label: label(column) }));
+    switch (view.period) {
+      case "hour": {
+        const every = Math.ceil(columns.length / 4);
+        return under((column) => clock(column.start, this.language(), this.zone())).filter((entry) => entry.place % every === 0);
+      }
+      case "day":
+        return under((column) => String(hourOf(column.start, this.zone()))).filter(
+          (entry) => Number(entry.label) % 6 === 0 || entry.place === columns.length - 1
+        );
+      case "week":
+        return under((column) => this.format(column.start, { weekday: "short" }));
+      case "year":
+        return under((column) => this.format(column.start, { month: "short" })).filter((entry) => entry.place % 2 === 0);
+      default: {
+        const places = [0, 1, 2, 3, 4].map((step) => Math.round(step * (columns.length - 1) / 4));
+        return under((column) => this.format(column.start, { day: "numeric" })).filter((entry) => places.includes(entry.place));
+      }
     }
-    if (view.period === "week") {
-      const weekday = format({ weekday: "short" });
-      return columns.map((column, place) => under(place, weekday.format(column.start)));
-    }
-    if (view.period === "year") {
-      const month = format({ month: "short" });
-      return columns.map((column, place) => under(place, month.format(column.start))).filter((entry) => entry.place % 2 === 0);
-    }
-    const label = format({ day: "numeric" });
-    const last = columns.length - 1;
-    return [0, 1, 2, 3, 4].map((step2) => Math.round(step2 * last / 4)).map((place) => under(place, label.format(columns[place].start)));
-  }
-  heading(site) {
-    return this.config?.title || site.name;
-  }
-  money(site, value, digits = 2) {
-    return new Intl.NumberFormat(this.language(), {
-      style: "currency",
-      currency: site.currency,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits
-    }).format(value);
   }
   price(site, value) {
     return `${this.number(value, 2)} ${site.price_unit}`;
   }
-  number(value, digits, most = digits) {
-    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
-  }
-  /** Home Assistant's own zone, which the integration's periods and the recorder's days are counted in. */
-  zone() {
-    return this.hass?.config?.time_zone;
-  }
-  language(hass = this.hass) {
-    return hass?.locale?.language ?? hass?.language ?? browserLanguage();
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
-  /**
-   * The height the parts need, from the settings alone. The bill, the legend and the chart count for the least they are
-   * held to, and the estimate for a line under the total, unless `boxed` asks what the card needs with the estimate's box.
-   */
-  minimumHeight(boxed = false) {
-    const config = this.config;
-    const parts = [];
-    if (shows(config, "show_periods") || shows(config, "show_earlier")) {
-      parts.push(HEADER_HEIGHT2);
-      if (shows(config, "show_periods")) parts.push(PERIODS_HEIGHT);
-      parts.push(shows(config, "show_earlier") ? EARLIER_HEIGHT : LABEL_HEIGHT2);
-      const estimate = shows(config, "show_estimate");
-      parts.push(
-        TOTAL_HEIGHT + (shows(config, "show_consumption") ? CONSUMPTION_HEIGHT : 0) + (this.twoSided() ? SIDES_HEIGHT : 0) + (estimate && !boxed ? ESTIMATE_LINE_HEIGHT : 0)
-      );
-      if (estimate && boxed) parts.push(ESTIMATE_HEIGHT);
-    } else {
-      parts.push(this.narrowable() && this.columns() < 12 ? COMPACT_NARROW_HEIGHT : COMPACT_HEIGHT);
-    }
-    if (shows(config, "show_share")) parts.push(SHARE_HEIGHT + (this.twoSided() ? AGAINST_HEIGHT : 0));
-    if (shows(config, "show_chart")) parts.push(CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT);
-    if (shows(config, "show_bill")) {
-      parts.push(LIST_HEIGHT);
-    } else if (shows(config, "show_legend") && shows(config, "show_share") && !shows(config, "show_chart")) {
-      parts.push(LEGEND_HEIGHT);
-    }
-    return 2 * PADDING2 + parts.reduce((sum, part) => sum + part, 0) + GAP2 * (parts.length - 1);
-  }
-  /**
-   * Whether the bill has two sides, costs and income, which give the head a line and the share bar a second bar. Known
-   * only once the site has been read, unlike the rest of the height.
-   */
-  twoSided() {
-    const hidden = this.config?.hidden_elements ?? [];
-    const shown2 = this.site?.elements.filter((element) => !hidden.includes(element.id)) ?? [];
-    return shown2.some((element) => element.income) && shown2.some((element) => !element.income);
-  }
-  /** Whether the estimate is drawn as its box: when the height follows the content, or is held high enough for the box. */
-  boxed() {
-    const config = this.config ?? {};
-    const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-    const mode = heightMode(config);
-    let room;
-    if (this.layout === "grid" && typeof rows === "number") {
-      room = Math.max(rows, gridMinRows(this.minimumHeight())) * ROW_PX - (ROW_PX - 56);
-    } else if (mode === "fixed" && config.height) {
-      room = config.height;
-    } else if (mode === "max" && config.max_height) {
-      room = config.max_height;
-    }
-    return room === void 0 || room >= this.minimumHeight(true);
-  }
-  /** Whether the card's height is set from outside: a fixed height, a limit, or rows set in the layout tab. */
-  held() {
-    return heightStyle(this.config ?? {}, this.layout, this.minimumHeight()) !== "";
-  }
-  measureSoon() {
-    cancelAnimationFrame(this.frame ?? 0);
-    this.frame = requestAnimationFrame(() => {
-      this.fitHead();
-      this.fillRows();
-    });
-  }
-  /**
-   * In a sections view whose rows are left automatic, the card takes the whole rows its content needs, or the half rows
-   * with `row_step: half`, so the cards under it stay on the rows. The room left over is spread between the parts. A
-   * card held to a height spreads its room the same way while it is less than a row, and from a row up keeps its parts
-   * at the top with the room under them.
-   */
-  fillRows() {
-    const card = this.renderRoot.querySelector("ha-card");
-    const content = card?.querySelector(":scope > .content");
-    if (!card || !content || !card.clientWidth) {
-      return;
-    }
-    const scale2 = drawnScale(card);
-    const { share, reaches } = fitLegend(content.querySelector(".legend.inside"), content.querySelector(".bars"), scale2);
-    this.headroom = share;
-    this.reaches = reaches;
-    const parts = [...content.children];
-    const style = getComputedStyle(card);
-    const needed = parts.reduce(
-      (sum, part) => sum + (part.classList.contains("list") ? part.scrollHeight : part.classList.contains("chart") ? CHART_PART_HEIGHT : part.getBoundingClientRect().height / scale2),
-      0
-    ) + GAP2 * (parts.length - 1) + 2 * PADDING2 + px2(style.borderTopWidth) + px2(style.borderBottomWidth);
-    const limit = fillLimit(this.config ?? {}, this.layout, this.minimumHeight());
-    if (!limit) {
-      this.filled = 0;
-      this.topped = spareRoom(card.getBoundingClientRect().height / scale2, needed) >= ROW_PX;
-      return;
-    }
-    this.topped = false;
-    this.filled = filledHeight(needed, this.config ?? {}, limit);
-  }
-  cardClass() {
-    return [this.topped ? "topped" : "", this.held() ? "held" : ""].filter(Boolean).join(" ");
-  }
-  cardStyle() {
-    return filledStyle(this.config ?? {}, this.layout, this.minimumHeight(), this.filled);
-  }
   static get styles() {
     return [
-      fadeStyles,
-      plotStyles,
+      cardStyles,
       i`
-                ha-card {
-                    container-type: inline-size;
-                    overflow: hidden;
-                    /* Its own transition: all would slide every change in the rows filled. */
-                    transition: none;
-                    /* A card taller than its parts, on filled rows or held with less than a row to spare, spreads the
-                       room between the parts under its head. Held with more, the parts stay at the top. */
-                    display: flex;
-                    flex-direction: column;
-                }
-                .content {
-                    flex: 1 0 auto;
-                    display: flex;
-                    flex-direction: column;
-                    gap: ${GAP2}px;
-                    padding: ${PADDING2}px;
-                    box-sizing: border-box;
-                }
-                /* Held lower than its parts, the card keeps all but the bill or the legend whole, and scrolls that. */
-                .held .content {
-                    flex: 1 1 auto;
-                    min-height: 0;
-                }
-                .part {
+                .now {
                     flex: none;
-                    margin-top: auto;
-                }
-                /* The head keeps its place when the period changes, as the switch and its arrows are pressed in turn. */
-                .part:first-child,
-                .part.periods,
-                .part.earlier,
-                .part.plain-label,
-                .part.amount,
-                .topped .part {
-                    margin-top: 0;
-                }
-                /* With a chart, the spare room is the chart's, and the other parts keep their gaps. */
-                .content:has(.chart) .part {
-                    margin-top: 0;
-                }
-                .chart {
-                    flex: 1 1 auto;
-                    display: flex;
-                    flex-direction: column;
-                    /* Set, as a flex item's own least height is its content's, which would keep the bars from giving way. */
-                    min-height: ${CHART_PART_HEIGHT - CHART_HEIGHT + CHART_LEAST_HEIGHT}px;
-                }
-                .chart > * {
-                    flex: none;
-                }
-                /* A card held low scrolls its bill first, and only then draws its bars lower. */
-                .held .list {
-                    flex: 0 1000 auto;
-                    min-height: ${LIST_HEIGHT}px;
-                    overflow-y: auto;
-                    scrollbar-width: thin;
-                    /* Whether it scrolls or not, so the amounts don't move when it starts to. */
-                    scrollbar-gutter: stable;
-                    padding-inline-end: 8px;
-                }
-                button {
-                    font: inherit;
-                    color: inherit;
-                    background: none;
-                    border: 0;
-                    padding: 0;
-                    cursor: pointer;
-                }
-                button:disabled {
-                    cursor: default;
-                }
-                button:focus-visible {
-                    outline: 2px solid var(--primary-color);
-                    outline-offset: 1px;
-                }
-                .header {
-                    display: flex;
-                    align-items: center;
-                    gap: 8px;
-                    height: ${HEADER_HEIGHT2}px;
-                    --mdc-icon-size: 22px;
-                    color: var(--state-icon-color, var(--secondary-text-color));
-                }
-                .name {
-                    flex: 1;
-                    min-width: 0;
-                    font-size: 16px;
-                    font-weight: 500;
-                    color: var(--primary-text-color);
-                }
-                .name,
-                .names b,
-                .names span,
-                .value small,
-                .row-label,
-                .line-name,
-                .consumption,
-                .plain-label {
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
-                .price {
-                    font-size: 12px;
+                    font-size: 13px;
+                    line-height: 20px;
                     white-space: nowrap;
                     color: var(--secondary-text-color);
                 }
-                b {
-                    font-weight: 500;
-                    color: var(--primary-text-color);
-                }
-                .periods {
+                .amounts {
                     display: flex;
-                    height: ${PERIODS_HEIGHT}px;
-                    box-sizing: border-box;
-                    border: 1px solid var(--divider-color);
-                    border-radius: 14px;
-                    overflow: hidden;
+                    align-items: center;
+                    gap: 8px;
                 }
-                .periods button {
+                .amount {
                     flex: 1 1 0;
                     min-width: 0;
-                    font-size: 12px;
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    color: var(--secondary-text-color);
-                }
-                .periods button.on {
-                    color: var(--primary-color);
-                    font-weight: 500;
-                    background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-                }
-                .periods button:focus-visible {
-                    outline-offset: -2px;
-                }
-                .earlier {
-                    display: flex;
-                    align-items: center;
-                    height: ${EARLIER_HEIGHT}px;
-                    margin: 0 -6px;
-                }
-                .earlier button {
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 50%;
-                    color: var(--secondary-text-color);
-                }
-                .earlier button:disabled {
-                    opacity: 0.25;
-                }
-                /* A tap would leave it on. */
-                @media (hover: hover) {
-                    .periods button:not(.on):hover,
-                    .earlier button:not(:disabled):hover {
-                        color: var(--primary-text-color);
-                    }
-                }
-                .label {
-                    flex: 1;
-                    min-width: 0;
                     text-align: center;
-                    font-weight: 500;
+                }
+                .period {
+                    font-size: 14px;
                     line-height: 20px;
                     white-space: nowrap;
                 }
-                .label small {
-                    display: block;
-                    font-weight: 400;
-                    font-size: 11px;
-                    line-height: 14px;
-                    color: var(--secondary-text-color);
-                }
-                .plain-label {
-                    height: ${LABEL_HEIGHT2}px;
-                    line-height: ${LABEL_HEIGHT2}px;
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                }
-                .total-row {
-                    display: flex;
-                    align-items: baseline;
-                    gap: 8px;
-                }
-                .total {
-                    font-size: 34px;
-                    font-weight: 700;
-                    letter-spacing: -0.5px;
-                    line-height: ${TOTAL_HEIGHT}px;
-                    white-space: nowrap;
-                }
-                .fees {
-                    min-width: 0;
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                    font-size: 12px;
-                    font-weight: 400;
-                    letter-spacing: normal;
-                    color: var(--secondary-text-color);
-                }
-                .consumption {
-                    height: ${CONSUMPTION_HEIGHT}px;
-                    line-height: ${CONSUMPTION_HEIGHT}px;
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                }
-                .sides {
-                    height: ${SIDES_HEIGHT}px;
-                    line-height: ${SIDES_HEIGHT}px;
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
-                .estimate-line {
-                    height: ${ESTIMATE_LINE_HEIGHT}px;
-                    line-height: ${ESTIMATE_LINE_HEIGHT}px;
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                    white-space: nowrap;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
-                .estimate-line b {
-                    color: var(--primary-text-color);
-                }
-                .compact {
-                    display: flex;
-                    align-items: center;
-                    gap: 10px;
-                    height: ${COMPACT_HEIGHT}px;
-                }
-                .badge {
-                    flex: none;
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 50%;
-                    display: grid;
-                    place-items: center;
-                    --mdc-icon-size: 20px;
-                    color: var(--state-icon-color, var(--secondary-text-color));
-                    background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
-                }
-                .names {
-                    flex: 1 1 auto;
-                    min-width: 0;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: flex-start;
-                    line-height: 20px;
-                }
-                .names b,
-                .names span {
-                    max-width: 100%;
-                }
-                .names span {
+                .period span {
+                    margin-inline-start: 6px;
                     font-size: 12px;
                     color: var(--secondary-text-color);
                 }
-                .value {
-                    /* Gives way before the name and the period do, down to the total and the average. */
-                    flex: 0 9999 auto;
-                    min-width: min-content;
-                    text-align: right;
-                    font-size: 22px;
-                    font-weight: 700;
-                    line-height: 24px;
-                    white-space: nowrap;
+                .amount > div:nth-child(2) {
+                    height: 30px;
                 }
-                .value small,
-                .guess small {
-                    display: block;
+                .facts {
                     height: 16px;
-                    font-size: 11px;
-                    font-weight: 400;
+                    font-size: 12px;
                     line-height: 16px;
                     color: var(--secondary-text-color);
-                }
-                /* The price now wraps onto a second line, which isn't shown, when it doesn't fit beside the average. */
-                .value small {
-                    display: flex;
-                    flex-wrap: wrap;
-                    justify-content: flex-end;
-                    column-gap: 3px;
-                }
-                .now::before {
-                    content: "· ";
-                }
-                .now .unit {
-                    display: none;
-                }
-                /* Without an average beside it, the price now stands alone and says its own unit. */
-                .now.alone::before {
-                    content: none;
-                }
-                .now.alone .unit {
-                    display: inline;
-                }
-                .guess {
-                    flex: none;
-                    padding-right: 10px;
-                    border-right: 1px solid var(--divider-color);
-                    text-align: right;
-                    font-size: 11px;
-                    line-height: 24px;
-                    color: var(--secondary-text-color);
                     white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
-                .guess b {
-                    font-size: 15px;
-                    font-weight: 600;
-                }
-                .no-guess .guess,
-                .brief,
-                .brief-period .long {
+                /* Cut, it would say nothing. The total has it as its tooltip. */
+                .narrow .fees {
                     display: none;
-                }
-                .brief-period .brief {
-                    display: inline;
                 }
                 .estimate {
-                    border-radius: 10px;
+                    box-sizing: border-box;
+                    height: ${ESTIMATE}px;
                     padding: 8px 10px;
-                    font-size: 12.5px;
-                    line-height: 18px;
-                    background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+                    border-radius: 12px;
+                    background: var(--utility-ground);
+                    font-size: 13px;
+                    line-height: 20px;
                 }
                 .row {
                     display: flex;
@@ -4752,21 +5649,47 @@ var UtilityCostCard = class extends i4 {
                     gap: 8px;
                     white-space: nowrap;
                 }
-                .row-label {
+                .row-label,
+                .line-name,
+                .legend-name {
                     min-width: 0;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                }
+                .row-label {
                     color: var(--secondary-text-color);
                 }
+                .row-value {
+                    flex: none;
+                    font-variant-numeric: tabular-nums;
+                }
                 .progress {
+                    position: relative;
+                    margin: 5px 0;
+                }
+                .progress div {
                     height: 4px;
                     border-radius: 2px;
-                    margin: 5px 0 3px;
                     overflow: hidden;
-                    background: var(--divider-color);
+                    background: var(--utility-track);
                 }
                 .progress i {
                     display: block;
                     height: 100%;
+                    border-radius: 2px;
                     background: var(--primary-color);
+                    transition: width var(--utility-slide);
+                }
+                /* How much of the period has passed. */
+                .progress u {
+                    position: absolute;
+                    top: -3px;
+                    width: 2px;
+                    height: 10px;
+                    margin-inline-start: -1px;
+                    border-radius: 1px;
+                    background: var(--primary-text-color);
                 }
                 .change.worse {
                     color: var(--error-color, #db4437);
@@ -4778,50 +5701,36 @@ var UtilityCostCard = class extends i4 {
                     position: relative;
                 }
                 .share .tip {
-                    top: ${SHARE_HEIGHT + 4}px;
+                    top: 12px;
                 }
                 .share-bar {
                     display: flex;
-                    height: ${SHARE_HEIGHT}px;
-                    border-radius: 5px;
+                    height: 8px;
+                    border-radius: 4px;
                     overflow: hidden;
-                    background: var(--divider-color);
+                    background: var(--utility-track);
                 }
                 .share-bar i {
-                    display: block;
-                    height: 100%;
+                    transition: width var(--utility-slide);
                 }
                 .share-bar.against {
-                    height: ${AGAINST_HEIGHT - 3}px;
+                    height: 5px;
                     margin-top: 3px;
-                    border-radius: 3px;
                 }
-                /* A legend is short, so the bars give way to it first, and it scrolls only when they are at their least. */
-                .held .list.legend {
-                    flex-shrink: 1;
-                    min-height: ${LEGEND_HEIGHT}px;
+                /* The chart takes the spare room, and gives way to the least it can be drawn in once the list has. */
+                .chart {
+                    flex: 1 1 auto;
+                    min-height: ${chartHeight(CHART_ROWS[0])}px;
                 }
-                .held .content:has(.list.legend) .chart {
-                    flex-shrink: 1000;
-                }
-                .chart > .plot {
-                    flex: 1 1 ${CHART_HEIGHT}px;
-                    min-height: ${CHART_LEAST_HEIGHT}px;
-                }
-                .plot {
-                    display: flex;
+                .held .list {
+                    flex: 0 1000 auto;
+                    min-height: min(${LIST_LEAST}px, var(--listed, ${LIST_LEAST}px));
                 }
                 .bars {
-                    position: relative;
-                    flex: 1 1 0;
-                    min-width: 0;
                     display: flex;
+                    padding: 0 ${PLOT_SIDE}px;
                     align-items: flex-end;
                     gap: 2px;
-                    box-sizing: border-box;
-                    border: 1px solid var(--plot-border);
-                    border-radius: var(--plot-radius);
-                    background: var(--plot-ground);
                 }
                 .bars.dense {
                     gap: 1px;
@@ -4833,41 +5742,27 @@ var UtilityCostCard = class extends i4 {
                     border-top: 1px solid var(--plot-grid);
                     pointer-events: none;
                 }
-                /* A long name gives way to its amount, and the bars' popup has it whole. */
-                .bars .legend span {
-                    min-width: 0;
-                    max-width: 100%;
-                    white-space: nowrap;
-                }
-                .bars .legend span span {
-                    display: block;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
-                .legend span span {
-                    margin-right: 0.3em;
+                .grid.zero {
+                    border-top-color: var(--secondary-text-color);
                 }
                 .column {
+                    position: relative;
                     flex: 1 1 0;
-                    cursor: default;
                     min-width: 0;
                     height: 100%;
                     display: flex;
                     flex-direction: column-reverse;
                 }
+                .column.lit {
+                    background: var(--utility-lit);
+                }
                 .column i {
                     display: block;
                     flex: none;
                 }
-                /* Rounded with the plot's corners, which can't cut them, as its popup reaches over its edge. */
-                .column.first > i:first-child {
-                    border-bottom-left-radius: calc(var(--plot-radius) - 1px);
-                }
-                .column.last > i:first-child {
-                    border-bottom-right-radius: calc(var(--plot-radius) - 1px);
-                }
-                button.column {
-                    cursor: pointer;
+                button.column:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: -2px;
                 }
                 .stack {
                     position: absolute;
@@ -4890,81 +5785,18 @@ var UtilityCostCard = class extends i4 {
                     border-radius: 1px;
                     background: var(--primary-text-color);
                 }
-                .grid.zero {
-                    border-top-color: var(--secondary-text-color);
+                /* The part under way is still growing. */
+                .column.current > * {
+                    opacity: 0.55;
                 }
-                .plot:hover .column:hover {
-                    filter: brightness(1.15);
-                }
-                .tip {
-                    position: absolute;
-                    top: 0;
-                    z-index: 1;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 2px;
-                    min-width: 110px;
-                    max-width: 60%;
-                    padding: 6px 8px;
-                    border-radius: 8px;
-                    background: var(--card-background-color, var(--ha-card-background));
-                    border: 1px solid var(--divider-color);
-                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-                    font-size: 11px;
-                    line-height: 15px;
-                    pointer-events: none;
-                    white-space: nowrap;
-                }
-                .tip > span {
-                    display: flex;
-                    justify-content: space-between;
-                    gap: 12px;
-                    color: var(--secondary-text-color);
-                }
-                .tip > span > b {
-                    color: var(--primary-text-color);
-                }
-                /* A name too long for the tip wraps under itself, not under its dot, and its amount stays on the right. */
-                .tip > span > :first-child {
-                    display: flex;
-                    min-width: 0;
-                    white-space: normal;
-                }
-                .tip > span > :first-child > .dot {
-                    flex: none;
-                    margin-top: 4px;
-                }
-                .tip > span > :last-child {
-                    flex: none;
-                }
-                .tip .dot {
-                    display: inline-block;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 2px;
-                    margin-inline-end: 5px;
-                }
-                /* The part under way is marked under the baseline, clear of its bar and in no bar's colour. */
-                .column {
-                    position: relative;
-                }
-                .column.current::after {
-                    content: "";
-                    position: absolute;
-                    left: 0;
-                    right: 0;
-                    bottom: -3px;
-                    height: 2px;
-                    border-radius: 1px;
-                    background: var(--primary-text-color);
+                .frame > .tip {
+                    top: 4px;
                 }
                 .usage-line {
                     position: absolute;
-                    left: 0;
-                    bottom: 0;
-                    width: 100%;
+                    inset: 0 ${PLOT_SIDE}px;
+                    width: calc(100% - ${2 * PLOT_SIDE}px);
                     height: 100%;
-                    overflow: visible;
                     pointer-events: none;
                 }
                 .usage-line polyline {
@@ -4977,30 +5809,32 @@ var UtilityCostCard = class extends i4 {
                     stroke-linecap: round;
                     vector-effect: non-scaling-stroke;
                 }
-                .axis {
-                    position: relative;
-                    font-variant-numeric: tabular-nums;
-                    /* The labels sit low in their row, clear of the mark under the part under way. */
-                    box-sizing: border-box;
-                    height: 18px;
-                    padding-top: 5px;
-                    line-height: 13px;
-                    font-size: 10.5px;
+                .legend-name {
+                    margin-inline-end: 0.3em;
+                }
+                .legend {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 0 14px;
+                    font-size: 12px;
+                    line-height: 20px;
                     color: var(--secondary-text-color);
                 }
-                /* Each label is centred under its own bar. */
-                .axis span {
-                    position: absolute;
-                    transform: translateX(-50%);
+                .legend > span {
+                    display: flex;
+                    align-items: center;
+                    min-width: 0;
+                    max-width: 100%;
                     white-space: nowrap;
                 }
-                .dot {
-                    display: inline-block;
-                    flex: none;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 3px;
-                    margin-right: 8px;
+                /* Its own block, so the first line's and the last one's padding count in the height measured. */
+                /* On the baseline by itself, which is a pixel under the middle of the capitals. */
+                .bill .dot {
+                    position: relative;
+                    top: -1px;
+                }
+                .bill .lines {
+                    display: flow-root;
                 }
                 .element,
                 .item,
@@ -5018,101 +5852,39 @@ var UtilityCostCard = class extends i4 {
                     font-variant-numeric: tabular-nums;
                     white-space: nowrap;
                 }
-                .line-name {
-                    min-width: 0;
-                }
                 .element {
                     font-weight: 500;
-                    padding: 6px 0 2px;
+                    padding: calc(6px - var(--tight, 0px) / 2) 0 calc(2px - var(--tight, 0px) / 2);
                 }
                 .element:first-child {
                     padding-top: 0;
                 }
                 .item {
-                    padding: 2px 0 2px 18px;
+                    padding: calc(2px - var(--tight, 0px) / 2) 0;
+                    padding-inline-start: 13px;
                     color: var(--secondary-text-color);
                 }
                 .item.flat {
-                    padding-left: 0;
+                    padding-inline-start: 0;
                 }
-                .rule {
+                .bill .rule {
                     border-top: 1px solid var(--divider-color);
                     margin: 8px 0 4px;
                 }
                 .sum {
-                    padding: 2px 0;
+                    padding: calc(2px - var(--tight, 0px) / 2) 0;
                 }
                 .sum.big {
-                    font-weight: 700;
-                    font-size: 15px;
+                    font-size: 16px;
                 }
                 .sum.small {
-                    font-size: 12.5px;
-                    color: var(--secondary-text-color);
-                }
-                .legend {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 4px 14px;
                     font-size: 12px;
-                    line-height: 20px;
                     color: var(--secondary-text-color);
                 }
-                .legend span {
-                    display: inline-flex;
-                    align-items: center;
-                }
-                .message {
-                    color: var(--secondary-text-color);
-                }
-                /* At a card narrower than about 350 px, by its width inside its border. */
-                @container (max-width: 346px) {
-                    .total {
-                        font-size: 28px;
-                    }
-                    .price-label {
-                        display: none;
-                    }
-                }
-                /* At a card narrower than 300 px, the one-row head is on two lines: the name and the period, then the total. */
-                @container (max-width: 266px) {
-                    .compact {
-                        flex-wrap: wrap;
-                        gap: 0 8px;
-                        height: ${COMPACT_NARROW_HEIGHT}px;
-                    }
-                    .badge,
-                    .guess {
-                        display: none;
-                    }
-                    .names {
-                        flex: 1 0 100%;
-                        flex-direction: row;
-                        align-items: baseline;
-                        justify-content: space-between;
-                        gap: 8px;
-                    }
-                    /* A long name and a long period share the line, each cut short by its share. */
-                    .names b,
-                    .names span {
-                        min-width: 0;
-                    }
-                    .value {
-                        flex: 1 0 100%;
-                        text-align: left;
-                    }
-                    /* The brief name is whole, and the site's name is cut short for it. */
-                    .brief-period .period {
-                        flex: none;
-                    }
-                    .value small {
-                        justify-content: space-between;
-                    }
-                    .now::before {
-                        content: none;
-                    }
-                    .now .unit {
-                        display: inline;
+                @media (prefers-reduced-motion: reduce) {
+                    .progress i,
+                    .share-bar i {
+                        transition: none;
                     }
                 }
             `
@@ -5120,23 +5892,8 @@ var UtilityCostCard = class extends i4 {
   }
 };
 __decorateClass([
-  n4({ attribute: false })
-], UtilityCostCard.prototype, "hass", 2);
-__decorateClass([
-  n4({ attribute: false })
-], UtilityCostCard.prototype, "layout", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "config", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "site", 2);
-__decorateClass([
   r5()
 ], UtilityCostCard.prototype, "view", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "failed", 2);
 __decorateClass([
   r5()
 ], UtilityCostCard.prototype, "picked", 2);
@@ -5151,17 +5908,7 @@ __decorateClass([
 ], UtilityCostCard.prototype, "hovered", 2);
 __decorateClass([
   r5()
-], UtilityCostCard.prototype, "filled", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "topped", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "headroom", 2);
-__decorateClass([
-  r5()
-], UtilityCostCard.prototype, "reaches", 2);
-var px2 = (value) => Number.parseFloat(value) || 0;
+], UtilityCostCard.prototype, "listed", 2);
 if (!customElements.get("utility-cost-card")) {
   console.info(
     `%c  UTILITY-COST-CARD 
