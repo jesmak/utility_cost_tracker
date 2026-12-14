@@ -160,7 +160,7 @@ describe("the price card", () => {
         changing.click();
         await card.updateComplete;
         expect(text(card, ".big")).toBe("10.00 c/kWh");
-        expect(text(card, ".look-sub")).toBe("12:00 PM–1:00 PM · total price 15.00");
+        expect(text(card, ".look-sub")).toBe("12:00 PM–1:00 PM · total price 15.00 c/kWh");
         expect(all(card, ".known g rect")).toHaveLength(20);
         expect(text(card, ".chart-heading b")).toBe("1.00 c/kWh");
         total.click();

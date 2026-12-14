@@ -1542,7 +1542,7 @@ var fi_default = {
     invalid_hours: "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
     invalid_color_by: "Virheellinen color_by. Sen on oltava elements tai thresholds.",
     invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
-    no_prices: "Kohteen hintoja ei ole juuri nyt tiedossa",
+    no_prices: "Kohteen hinnat eiv\xE4t ole juuri nyt tiedossa",
     invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
     invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
     invalid_price_soft_max: "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
@@ -1639,7 +1639,7 @@ var fi_default = {
     longer: "Pidempi",
     hours: "{number} h",
     minutes: "{number} min",
-    no_prediction: "Ennustetta ei ole juuri nyt",
+    no_prediction: "Ennuste ei ole juuri nyt saatavilla",
     previous_used: "Edellisen kulutus",
     previous_sold: "Edellisen myynti",
     previous_price: "Edellisen keskihinta"
@@ -4079,7 +4079,7 @@ var UtilityPriceCard = class extends SiteCard {
       return DASH;
     }
     const price = (value) => b2`<b>${this.price(shown2, value)}</b>`;
-    const more = shown2.both && shown2.scope === "changing" ? b2` · ${this.text("card.whole_price").toLocaleLowerCase(this.language())} ${price(current.whole)}` : showsSplit(this.config) && prices.parts.length > 1 ? prices.parts.map((part) => b2` · ${part.name} ${price(current.prices[part.id] ?? 0)}`) : A;
+    const more = shown2.both && shown2.scope === "changing" ? b2` · ${this.text("card.whole_price").toLocaleLowerCase(this.language())} ${price(current.whole)} ${site.price_unit}` : showsSplit(this.config) && prices.parts.length > 1 ? prices.parts.map((part) => b2` · ${part.name} ${price(current.prices[part.id] ?? 0)}`) : A;
     return b2`<span title=${site.price_unit}>${this.times(current)}${more}</span>`;
   }
   /** The chart of known prices, the tiles under it and the prediction's chart. */

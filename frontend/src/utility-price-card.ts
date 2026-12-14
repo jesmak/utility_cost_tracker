@@ -424,7 +424,7 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
         const price = (value: number) => html`<b>${this.price(shown, value)}</b>`;
         const more =
             shown.both && shown.scope === "changing"
-                ? html` · ${this.text("card.whole_price").toLocaleLowerCase(this.language())} ${price(current.whole)}`
+                ? html` · ${this.text("card.whole_price").toLocaleLowerCase(this.language())} ${price(current.whole)} ${site.price_unit}`
                 : showsSplit(this.config) && prices.parts.length > 1
                   ? prices.parts.map((part) => html` · ${part.name} ${price(current.prices[part.id] ?? 0)}`)
                   : nothing;

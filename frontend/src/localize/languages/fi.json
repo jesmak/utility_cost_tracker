@@ -15,7 +15,7 @@
         "invalid_hours": "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
         "invalid_color_by": "Virheellinen color_by. Sen on oltava elements tai thresholds.",
         "invalid_thresholds": "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivillä on value ja color.",
-        "no_prices": "Kohteen hintoja ei ole juuri nyt tiedossa",
+        "no_prices": "Kohteen hinnat eivät ole juuri nyt tiedossa",
         "invalid_scope": "Virheellinen scope. Sen on oltava all tai changing.",
         "invalid_prediction_days": "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
         "invalid_price_soft_max": "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
@@ -112,7 +112,7 @@
         "longer": "Pidempi",
         "hours": "{number} h",
         "minutes": "{number} min",
-        "no_prediction": "Ennustetta ei ole juuri nyt",
+        "no_prediction": "Ennuste ei ole juuri nyt saatavilla",
         "previous_used": "Edellisen kulutus",
         "previous_sold": "Edellisen myynti",
         "previous_price": "Edellisen keskihinta"
