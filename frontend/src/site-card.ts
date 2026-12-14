@@ -15,7 +15,7 @@ import { gridRows, heightStyle, removedOptions, validHeight, validListRows, vali
 import { browserLanguage, translate } from "./localize/localize";
 import { lineRest, markBar, measureLine, placeDialog } from "./look";
 import type { LineFit, LinePart } from "./look";
-import { fitLegend } from "./plot";
+import { drawnScale, fitLegend } from "./plot";
 import { CHART_ROWS, rowsFor, spread, validChartRows, wholeRowsFor } from "./size";
 import type { Site, SiteCardConfig } from "./types";
 
@@ -57,8 +57,8 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
     @state() private lineFit: LineFit = { rest: "words", label: true };
     /** The share of its chart's height the legend takes, which the chart's scale is ended so far over its bars for. */
     @state() protected headroom = 0;
-    /** Whether the legend reaches over the numbers on the left. */
-    @state() protected reaches = false;
+    /** The part of the chart's height, from its top, where the legend covers the numbers on the left. */
+    @state() protected covered = 0;
 
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     protected reads = 0;
@@ -422,11 +422,9 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
             }
         }
         const legend = card.querySelector<HTMLElement>(".look-legend");
-        // Drawn sizes are unscaled, as a dialog slides in scaled.
-        const scale = card.getBoundingClientRect().width / card.offsetWidth;
-        const { share, reaches } = fitLegend(legend, legend?.closest<HTMLElement>(".look-plot") ?? null, scale, true);
+        const { share, covers } = fitLegend(legend, legend?.closest<HTMLElement>(".look-plot") ?? null, drawnScale(card));
         this.headroom = share;
-        this.reaches = reaches;
+        this.covered = covers;
     }
 
     // ---- Texts ----

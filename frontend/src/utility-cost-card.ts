@@ -717,8 +717,8 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
         const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)) };
         // Under the legend the scales end as far over the bars and the line as it needs, if not at a step further up already.
         const reach = Math.max(cost.step ? top / cost.step : 0, rate.step ? most / rate.step : 0);
-        const covered = entries === nothing ? 0 : this.headroom;
-        const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(covered, LEGEND_SHARE)));
+        const headroom = entries === nothing ? 0 : this.headroom;
+        const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(headroom, LEGEND_SHARE)));
         const highest = Math.floor(steps + 1e-9) - cost.below;
         // In steps from zero, the highest first. The lowest is the chart's bottom edge, which has a line of its own.
         const ticks = Array.from({ length: highest + cost.below }, (_, index) => highest - index);
@@ -736,7 +736,7 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
                 ? [...ticks, ...(kind === "cost" && cost.below ? [-cost.below] : [])]
                       .filter((tick) => (kind === "cost" ? tick !== 0 : tick > 0))
                       // One under the legend is left out, and the unit is said by the next.
-                      .filter((tick) => 100 - at(tick) >= covered * 100 || (kind === "cost" && !this.reaches))
+                      .filter((tick) => 100 - at(tick) >= headroom * 100 || (kind === "cost" && !this.covered))
                       .map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` }))
                 : [];
         const costNumbers = numbers(cost.step, currency, "cost");

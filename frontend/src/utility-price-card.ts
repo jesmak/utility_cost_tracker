@@ -646,6 +646,9 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
         const numbers = step ? ticks.filter((tick) => tick !== 0) : [];
         const span = end + bottom || 1;
         const place = (value: number) => ((end - value) / span) * 100;
+        // Those the legend covers are left out, and the unit is said by the next.
+        const covered = legend === nothing ? 0 : this.covered * 100;
+        const told = numbers.filter((tick) => !covered || place(tick * step) >= covered);
         const edge = (tick: number) => place(tick * step) < 0.01 || place(tick * step) > 99.99;
         const across = (at: number) => ((at - from) / (to - from)) * 1000;
         const gap = slots.length < DENSE_FROM ? 0.16 : 0;
@@ -729,7 +732,7 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
                                 site.price_unit,
                             )}
                         ></i>
-                        ${numbers.map((tick, index) => html`<span class="look-plate" style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? nothing : ` ${site.price_unit}`}</span>`)}
+                        ${told.map((tick, index) => html`<span class="look-plate" style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? nothing : ` ${site.price_unit}`}</span>`)}
                     </div>
                     ${legend}
                 </div>

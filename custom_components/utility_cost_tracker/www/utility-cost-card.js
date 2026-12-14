@@ -2314,18 +2314,24 @@ function alongBars(event) {
 var LABEL_SHARE = 0.013;
 var labelFits = (share, label) => Math.min(share, 1 - share) >= label.length * LABEL_SHARE;
 var numbersRoom = (numbers, unit) => numbers.map((number) => `${number} ${unit}`).join("\n");
-function fitLegend(legend, plot, scale2, beside = false) {
+function drawnScale(card) {
+  const own = parseFloat(getComputedStyle(card).width) || card.offsetWidth;
+  return card.getBoundingClientRect().width / own || 1;
+}
+function fitLegend(legend, plot, scale2) {
   if (!legend || !plot?.clientHeight) {
-    return { share: 0, reaches: false };
+    return { share: 0, covers: 0 };
   }
   const room = (plot.querySelector("[data-room]")?.offsetWidth ?? 0) + 2 * NUMBER_GAP;
   legend.style.width = "";
-  legend.style.maxWidth = beside ? `${plot.clientWidth - room - NUMBER_GAP}px` : "";
   const entries = [...legend.children].map((entry) => entry.getBoundingClientRect());
   const width = Math.max(...entries.map((entry) => entry.right)) - Math.min(...entries.map((entry) => entry.left));
   legend.style.width = `${Math.ceil(width / scale2 + 2 * LEGEND_PADDING)}px`;
-  const share = (legend.offsetHeight + 2 * NUMBER_GAP) / plot.clientHeight;
-  return { share: Math.min(Math.round(share * 100) / 100, 1), reaches: legend.offsetLeft < room };
+  const part = (height) => Math.min(Math.round(height / plot.clientHeight * 100) / 100, 1);
+  return {
+    share: part(legend.offsetHeight + 2 * NUMBER_GAP),
+    covers: legend.offsetLeft < room ? part(legend.offsetHeight) : 0
+  };
 }
 var plotStyles = i`
     .chart {
@@ -2925,7 +2931,7 @@ var SiteCard = class extends i4 {
     this.segmentsShow = "both";
     this.lineFit = { rest: "words", label: true };
     this.headroom = 0;
-    this.reaches = false;
+    this.covered = 0;
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     this.reads = 0;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
@@ -3226,10 +3232,9 @@ var SiteCard = class extends i4 {
       }
     }
     const legend = card.querySelector(".look-legend");
-    const scale2 = card.getBoundingClientRect().width / card.offsetWidth;
-    const { share, reaches } = fitLegend(legend, legend?.closest(".look-plot") ?? null, scale2, true);
+    const { share, covers: covers2 } = fitLegend(legend, legend?.closest(".look-plot") ?? null, drawnScale(card));
     this.headroom = share;
-    this.reaches = reaches;
+    this.covered = covers2;
   }
   // ---- Texts ----
   money(value, digits = 2) {
@@ -3286,7 +3291,7 @@ __decorateClass([
 ], SiteCard.prototype, "headroom", 2);
 __decorateClass([
   r5()
-], SiteCard.prototype, "reaches", 2);
+], SiteCard.prototype, "covered", 2);
 
 // src/styles.ts
 var cardStyles = [
@@ -4248,6 +4253,8 @@ var UtilityPriceCard = class extends SiteCard {
     const numbers = step ? ticks.filter((tick) => tick !== 0) : [];
     const span = end + bottom || 1;
     const place = (value) => (end - value) / span * 100;
+    const covered = legend === A ? 0 : this.covered * 100;
+    const told = numbers.filter((tick) => !covered || place(tick * step) >= covered);
     const edge = (tick) => place(tick * step) < 0.01 || place(tick * step) > 99.99;
     const across = (at) => (at - from) / (to - from) * 1e3;
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
@@ -4309,7 +4316,7 @@ var UtilityPriceCard = class extends SiteCard {
       site.price_unit
     )}
                         ></i>
-                        ${numbers.map((tick, index) => b2`<span class="look-plate" style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? A : ` ${site.price_unit}`}</span>`)}
+                        ${told.map((tick, index) => b2`<span class="look-plate" style="top: ${`min(${place(tick * step)}%, 100% - ${NUMBER_HEIGHT + 2 * NUMBER_GAP}px)`}">${this.number(tick * step, decimals(step))}${index ? A : ` ${site.price_unit}`}</span>`)}
                     </div>
                     ${legend}
                 </div>
@@ -5315,8 +5322,8 @@ var UtilityCostCard = class extends SiteCard {
     const above = cost.steps - cost.below;
     const rate = { step: niceUp(Math.max(most, rateFloor) / Math.max(above, 1)) };
     const reach = Math.max(cost.step ? top / cost.step : 0, rate.step ? most / rate.step : 0);
-    const covered = entries === A ? 0 : this.headroom;
-    const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(covered, LEGEND_SHARE)));
+    const headroom = entries === A ? 0 : this.headroom;
+    const steps = Math.max(cost.steps, (reach + cost.below) / (1 - Math.min(headroom, LEGEND_SHARE)));
     const highest = Math.floor(steps + 1e-9) - cost.below;
     const ticks = Array.from({ length: highest + cost.below }, (_2, index) => highest - index);
     const at = (tick) => (tick + cost.below) / steps * 100;
@@ -5324,7 +5331,7 @@ var UtilityCostCard = class extends SiteCard {
     const rateTop = rate.step * (steps - cost.below) || 1;
     const zero = at(0);
     const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
-    const numbers = (step, unit, kind) => step ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= covered * 100 || kind === "cost" && !this.reaches).map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` })) : [];
+    const numbers = (step, unit, kind) => step ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= headroom * 100 || kind === "cost" && !this.covered).map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` })) : [];
     const costNumbers = numbers(cost.step, currency, "cost");
     const rateNumbers = most > 0 ? numbers(rate.step, this.rateUnit(site), "rate") : [];
     const costRoom = cost.step ? ticks.filter((tick) => tick > 0).map((tick) => this.number(tick * cost.step, decimals(cost.step))) : [];

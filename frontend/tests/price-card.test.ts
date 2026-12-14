@@ -254,6 +254,27 @@ describe("the price card", () => {
         }
     });
 
+    it("leaves out the numbers that the legend covers when it reaches them, and says the unit on the next", async () => {
+        const mocks = [
+            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(18),
+            vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120),
+            vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(50),
+        ];
+        const left = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockReturnValue(57);
+        const numbers = (card: UtilityPriceCard, chart: string) => all(card, `${chart} .numbers span`).map((number) => number.textContent);
+        try {
+            const beside = await show({ show_match: false }, () => rows(() => 23));
+            expect(numbers(beside, ".known")).toEqual(["30 c/kWh", "20", "10"]);
+            left.mockReturnValue(55);
+            const over = await show({ show_match: false }, () => rows(() => 23));
+            await vi.waitFor(() => expect(numbers(over, ".known")).toEqual(["20 c/kWh", "10"]));
+            // The chart without the legend keeps them all.
+            expect(numbers(over, ".ahead")).toEqual(["30 c/kWh", "20", "10"]);
+        } finally {
+            [...mocks, left].forEach((mock) => mock.mockRestore());
+        }
+    });
+
     it("leaves out an hour whose label would reach past the chart", async () => {
         // The chart starts at 6 AM and ends at 2 AM, with an hour every third.
         const labels = (card: UtilityPriceCard) => all(card, ".known .axis span").map((label) => label.textContent?.replace(/\s/g, " "));

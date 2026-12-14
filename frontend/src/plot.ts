@@ -27,28 +27,33 @@ export const labelFits = (share: number, label: string) => Math.min(share, 1 - s
 export const numbersRoom = (numbers: string[], unit: string) => numbers.map((number) => `${number} ${unit}`).join("\n");
 
 /**
- * Makes the legend as wide as its widest line, which a wrapped one isn't by itself, and with `beside` no wider than leaves
- * the numbers on the left clear. Returns how much of its chart's height it takes, and whether it reaches over those
- * numbers. They are measured by their unseen copy, which stays the same when some are left out, or the two would take
- * turns. `scale` is what the card is drawn at.
+ * What a card is drawn at, as a dialog slides in scaled. Its own width is the exact one: `offsetWidth` is rounded, and a
+ * width of part pixels would pass for a scale and leave the legend a hair too narrow for its text.
  */
-export function fitLegend(
-    legend: HTMLElement | null,
-    plot: HTMLElement | null,
-    scale: number,
-    beside = false,
-): { share: number; reaches: boolean } {
+export function drawnScale(card: HTMLElement): number {
+    const own = parseFloat(getComputedStyle(card).width) || card.offsetWidth;
+    return card.getBoundingClientRect().width / own || 1;
+}
+
+/**
+ * Makes the legend as wide as its widest line, which a wrapped one isn't by itself. Returns how much of its chart's height
+ * it takes, and the part of the height where it covers the numbers on the left, 0 when it doesn't reach them. The numbers
+ * are measured by their unseen copy, which stays the same when some are left out. `scale` is what the card is drawn at.
+ */
+export function fitLegend(legend: HTMLElement | null, plot: HTMLElement | null, scale: number): { share: number; covers: number } {
     if (!legend || !plot?.clientHeight) {
-        return { share: 0, reaches: false };
+        return { share: 0, covers: 0 };
     }
     const room = (plot.querySelector<HTMLElement>("[data-room]")?.offsetWidth ?? 0) + 2 * NUMBER_GAP;
     legend.style.width = "";
-    legend.style.maxWidth = beside ? `${plot.clientWidth - room - NUMBER_GAP}px` : "";
     const entries = [...legend.children].map((entry) => entry.getBoundingClientRect());
     const width = Math.max(...entries.map((entry) => entry.right)) - Math.min(...entries.map((entry) => entry.left));
     legend.style.width = `${Math.ceil(width / scale + 2 * LEGEND_PADDING)}px`;
-    const share = (legend.offsetHeight + 2 * NUMBER_GAP) / plot.clientHeight;
-    return { share: Math.min(Math.round(share * 100) / 100, 1), reaches: legend.offsetLeft < room };
+    const part = (height: number) => Math.min(Math.round((height / plot.clientHeight) * 100) / 100, 1);
+    return {
+        share: part(legend.offsetHeight + 2 * NUMBER_GAP),
+        covers: legend.offsetLeft < room ? part(legend.offsetHeight) : 0,
+    };
 }
 
 /** A scale's numbers and the legend, on the shared plates, and the axis under the plot. */
