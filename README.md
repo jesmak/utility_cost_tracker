@@ -19,7 +19,8 @@ it. A water bill has water and wastewater per cubic metre and a basic fee.
 Utility cost tracker takes the meter you already have in Home Assistant and the prices of your bill, and keeps a
 running total of each item of the bill and of the whole, with sensors you can show on a dashboard and keep in the
 long-term statistics. It doesn't fetch prices from anywhere. A price that varies comes from any sensor you already
-have, such as a spot price from Nord Pool.
+have, such as a spot price from Nord Pool. When the sensor knows the coming prices, the integration can also pick the
+cheapest hours of the day for you.
 
 Each place you follow is a **site**, such as the electricity of a home or the water of a cabin. A site's bill is made
 of **cost elements**, the parts of the bill that share a tax rate, such as Energy and Transfer. Each element holds
@@ -141,6 +142,20 @@ Windows of the same element shouldn't overlap, as consumption in an overlap is c
 A price from a sensor that is unavailable is taken as its last known value. Until a sensor has had a value once, its
 item counts nothing.
 
+### Cheapest hours
+
+Added to a site with Add cheapest hours, as many times as there are things to run in them, such as two hours for a
+dishwasher and five for a water heater. The site needs an item with a price from a sensor that knows
+[the coming prices](#the-price-forecast). What the hours give is in [the cheapest hours](#the-cheapest-hours).
+
+| Name           | Type   | Description                                                                                                                                                 | Default  |
+| -------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Name           | text   | Such as Dishwasher.                                                                                                                                         | required |
+| How many hours | number | In steps of a quarter of an hour.                                                                                                                           | 2        |
+| In a row       | switch | One uninterrupted run. When off, the cheapest times are chosen one by one, for something that can stop and go on later.                                     | on       |
+| From           | time   | The start of the part of the day the hours are looked for in.                                                                                               | 00:00    |
+| Until          | time   | The end of that part of the day. A time earlier than the start runs past midnight. The same time as the start is all day, from that time to the next day's. | 00:00    |
+
 ## Sensors
 
 All sensors of a site are on its device. The cost sensors are in the currency set in Home Assistant (Settings ›
@@ -244,6 +259,28 @@ Each slot is priced as it stands at its start, by the time windows in force then
 slot shows from the next one. The forecast uses the prices set in the site as they are now, and a price changed later
 applies from the moment it is changed. It ends where the spot price's own forecast does, and a site priced by
 constants alone has none. The attributes are left out of the database, as they are long.
+
+### The cheapest hours
+
+Each [cheapest hours](#cheapest-hours) of a site has two entities, both enabled from the start.
+
+| Entity                              | What it shows                                                                       |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| _Name_, cheapest hours now (binary) | On while the cheapest hours are under way                                           |
+| _Name_, cheapest hours start        | When the run under way started or, when none is, the time the next known one starts |
+
+The hours are chosen by the site's whole price per unit, the transfer and the taxes included, among the known prices.
+Predicted prices aren't used. The choice is in the steps the prices come in, so with Nord Pool's prices the hours can
+start at any quarter of an hour, and with hourly prices on the hour. A length between two steps is rounded up. Hours
+that aren't in a row can be many short runs, which not every device is made for.
+
+The hours are chosen once for each day, or for the part of the day that was set, among all of its prices. Once they
+have passed, the sensor stays off until the next day's, however cheap the hours left are. The price card's cheapest
+time looks only at what is ahead, so the two can differ.
+
+Both entities are unknown until the prices of the whole time are known, which between two times means the next one.
+With the hours looked for between 22:00 and 07:00, that is when the next day's prices are out. If they never come,
+nothing is chosen, so something that must run every day needs a time of its own to fall back on.
 
 ## Statistics
 
@@ -585,6 +622,20 @@ the element's tax rate is 24.
 | Water   | Wastewater | constant  | 2.40        | no           |
 | Water   | Basic fee  | fixed fee | 96 per year | no           |
 
+A water heater that is on during the cheapest hours, with a cheapest hours named Water heater on the site Example home.
+
+```yaml
+alias: Water heater in the cheapest hours
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.example_home_water_heater_cheapest_hours_now
+    to: ["on", "off"]
+actions:
+  - action: "switch.turn_{{ trigger.to_state.state }}"
+    target:
+      entity_id: switch.example_water_heater
+```
+
 ## Upgrading from 1.x
 
 The sensors, the statistics and the sites carry over as they are. Only the cards change, and a card with an option that
@@ -633,18 +684,20 @@ python3.14 -m venv .venv
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest
 ```
 
-| Path                                                    | What it contains                                     |
-| ------------------------------------------------------- | ---------------------------------------------------- |
-| `custom_components/utility_cost_tracker/tariff.py`      | The bill's arithmetic, free of Home Assistant        |
-| `custom_components/utility_cost_tracker/tracker.py`     | A site's meters, clock and storage                   |
-| `custom_components/utility_cost_tracker/sensor.py`      | The cost and price sensors                           |
-| `custom_components/utility_cost_tracker/history.py`     | The long-term statistics of every item               |
-| `custom_components/utility_cost_tracker/websocket.py`   | A site as a card reads it                            |
-| `custom_components/utility_cost_tracker/config_flow.py` | The site, its cost elements and its items            |
-| `custom_components/utility_cost_tracker/card.py`        | Serving the card and its dashboard resource          |
-| `custom_components/utility_cost_tracker/www/`           | The built card, committed                            |
-| `frontend/`                                             | The card's source, TypeScript and lit                |
-| `tests/`                                                | Tests, run with pytest and made-up meters and prices |
+| Path                                                      | What it contains                                     |
+| --------------------------------------------------------- | ---------------------------------------------------- |
+| `custom_components/utility_cost_tracker/tariff.py`        | The bill's arithmetic, free of Home Assistant        |
+| `custom_components/utility_cost_tracker/tracker.py`       | A site's meters, clock and storage                   |
+| `custom_components/utility_cost_tracker/cheapest.py`      | Choosing the cheapest hours                          |
+| `custom_components/utility_cost_tracker/sensor.py`        | The cost and price sensors                           |
+| `custom_components/utility_cost_tracker/binary_sensor.py` | Whether the cheapest hours are under way             |
+| `custom_components/utility_cost_tracker/history.py`       | The long-term statistics of every item               |
+| `custom_components/utility_cost_tracker/websocket.py`     | A site as a card reads it                            |
+| `custom_components/utility_cost_tracker/config_flow.py`   | The site, its cost elements and its items            |
+| `custom_components/utility_cost_tracker/card.py`          | Serving the card and its dashboard resource          |
+| `custom_components/utility_cost_tracker/www/`             | The built card, committed                            |
+| `frontend/`                                               | The card's source, TypeScript and lit                |
+| `tests/`                                                  | Tests, run with pytest and made-up meters and prices |
 
 The card is a project of its own in `frontend/`, and takes its version from the integration's `manifest.json`. Its
 checks need Node 22.13 or newer.

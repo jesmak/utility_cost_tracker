@@ -243,6 +243,55 @@
         "no_elements": "Lisää ensin kululaji. Jokainen kulu kuuluu johonkin kululajiin.",
         "reconfigure_successful": "Tallennettu."
       }
+    },
+    "cheapest_hours": {
+      "initiate_flow": {
+        "user": "Lisää halvimmat tunnit",
+        "reconfigure": "Muokkaa halvimpia tunteja"
+      },
+      "entry_type": "Halvimmat tunnit",
+      "step": {
+        "user": {
+          "title": "Halvimmat tunnit",
+          "description": "Etsii vuorokauden tai sen osan halvimmat tunnit, esimerkiksi astianpesukonetta tai lämminvesivaraajaa varten.",
+          "data": {
+            "name": "Nimi",
+            "hours": "Montako tuntia",
+            "in_a_row": "Peräkkäin",
+            "start": "Alkaen",
+            "end": "Asti"
+          },
+          "data_description": {
+            "name": "Esimerkiksi Astianpesukone.",
+            "in_a_row": "Ota tämä pois, jos laite voi pitää välillä taukoa, kuten lämminvesivaraaja. Silloin halvimmat ajat valitaan yksitellen hinta-anturin omissa jaksoissa, esimerkiksi 15 minuutin paloina.",
+            "start": "Tunnit etsitään näiden kellonaikojen väliltä. Ne valitaan, kun koko ajan hinnat ovat tiedossa.",
+            "end": "Jos loppu on ennen alkua, aika jatkuu yli puolenyön, esimerkiksi 22.00–7.00. Sama aika molemmissa tarkoittaa koko vuorokautta."
+          }
+        },
+        "reconfigure": {
+          "title": "Muokkaa halvimpia tunteja",
+          "description": "Muutokset tulevat voimaan heti.",
+          "data": {
+            "name": "Nimi",
+            "hours": "Montako tuntia",
+            "in_a_row": "Peräkkäin",
+            "start": "Alkaen",
+            "end": "Asti"
+          },
+          "data_description": {
+            "in_a_row": "Ota tämä pois, jos laite voi pitää välillä taukoa, kuten lämminvesivaraaja. Silloin halvimmat ajat valitaan yksitellen hinta-anturin omissa jaksoissa, esimerkiksi 15 minuutin paloina.",
+            "start": "Tunnit etsitään näiden kellonaikojen väliltä. Ne valitaan, kun koko ajan hinnat ovat tiedossa.",
+            "end": "Jos loppu on ennen alkua, aika jatkuu yli puolenyön, esimerkiksi 22.00–7.00. Sama aika molemmissa tarkoittaa koko vuorokautta."
+          }
+        }
+      },
+      "error": {
+        "too_long": "Näiden kellonaikojen välissä ei ole näin montaa tuntia."
+      },
+      "abort": {
+        "no_changing_price": "Lisää ensin kulu, jonka yksikköhinta tulee anturista. Tunnit valitaan sen tulevien hintojen mukaan.",
+        "reconfigure_successful": "Tallennettu."
+      }
     }
   },
   "selector": {
@@ -327,7 +376,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "cheapest_now": { "name": "{name}, halvimmat tunnit nyt" }
+    },
     "sensor": {
+      "cheapest_start": { "name": "{name}, halvimmat tunnit alkavat" },
       "site_tax_hour": { "name": "Verot tällä tunnilla" },
       "site_tax_day": { "name": "Verot tänään" },
       "site_tax_week": { "name": "Verot tällä viikolla" },

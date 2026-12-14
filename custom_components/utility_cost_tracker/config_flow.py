@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import time
 from typing import Any
 
 import voluptuous as vol
@@ -39,7 +40,9 @@ from .const import (
     CONF_END,
     CONF_FACTOR,
     CONF_FEE_PERIOD,
+    CONF_HOURS,
     CONF_HUNDREDTH_SYMBOL,
+    CONF_IN_A_ROW,
     CONF_INCLUDES_TAX,
     CONF_INCOME,
     CONF_KIND,
@@ -66,6 +69,7 @@ from .const import (
     DEFAULT_PERIODS,
     DOMAIN,
     PRICE_UNITS,
+    SUBENTRY_CHEAPEST,
     SUBENTRY_ELEMENT,
     SUBENTRY_ITEM,
     UTILITIES,
@@ -74,6 +78,7 @@ from .tariff import FEE_PERIODS, KIND_CONSTANT, KIND_FIXED_FEE, KIND_SENSOR, PER
 
 SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor"))
 DECIMAL = NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, step="any"))
+HOURS = NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=0.25, max=24, step=0.25, unit_of_measurement="h"))
 TAX = NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=0, max=100, step="any", unit_of_measurement="%"))
 
 
@@ -159,7 +164,7 @@ class UtilityCostConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
-        return {SUBENTRY_ELEMENT: ElementSubentryFlow, SUBENTRY_ITEM: ItemSubentryFlow}
+        return {SUBENTRY_ELEMENT: ElementSubentryFlow, SUBENTRY_ITEM: ItemSubentryFlow, SUBENTRY_CHEAPEST: CheapestSubentryFlow}
 
 
 class ElementSubentryFlow(ConfigSubentryFlow):
@@ -323,3 +328,55 @@ class ItemSubentryFlow(ConfigSubentryFlow):
             fields[vol.Optional(CONF_CONSUMPTION_ENTITY, description={"suggested_value": entity})] = SENSOR
             fields[vol.Required(CONF_FACTOR, default=defaults.get(CONF_FACTOR, 1))] = DECIMAL
         return vol.Schema(fields)
+
+
+class CheapestSubentryFlow(ConfigSubentryFlow):
+    """Cheapest hours to look for: how many, in which part of the day, and whether in a row."""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        if not self._changing_price():
+            return self.async_abort(reason="no_changing_price")
+        return self._form("user", user_input, {})
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        return self._form("reconfigure", user_input, {CONF_NAME: subentry.title, **subentry.data})
+
+    def _form(self, step_id: str, user_input: dict[str, Any] | None, defaults: dict[str, Any]) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_HOURS] * 60 > self._minutes(user_input):
+                errors[CONF_HOURS] = "too_long"
+            else:
+                data = dict(user_input)
+                name = data.pop(CONF_NAME)
+                if self.source == "reconfigure":
+                    return self.async_update_and_abort(self._get_entry(), self._get_reconfigure_subentry(), title=name, data=data)
+                return self.async_create_entry(title=name, data=data)
+        return self.async_show_form(step_id=step_id, data_schema=self._schema(user_input or defaults), errors=errors)
+
+    def _minutes(self, user_input: dict[str, Any]) -> int:
+        """How long the part of the day is, the same time for both being a whole day."""
+        start, end = (time.fromisoformat(user_input[key]) for key in (CONF_START, CONF_END))
+        return (end.hour * 60 + end.minute - start.hour * 60 - start.minute) % (24 * 60) or 24 * 60
+
+    def _changing_price(self) -> bool:
+        """Whether the site's total price has a part from a sensor. Income and separate meters aren't in it."""
+        subentries = self._get_entry().subentries.values()
+        costs = {sub.subentry_id for sub in subentries if sub.subentry_type == SUBENTRY_ELEMENT and not sub.data.get(CONF_INCOME)}
+        return any(
+            sub.data[CONF_KIND] == KIND_SENSOR and sub.data[CONF_ELEMENT] in costs and not sub.data.get(CONF_CONSUMPTION_ENTITY)
+            for sub in subentries
+            if sub.subentry_type == SUBENTRY_ITEM
+        )
+
+    def _schema(self, defaults: dict[str, Any]) -> vol.Schema:
+        return vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "")): TextSelector(),
+                vol.Required(CONF_HOURS, default=defaults.get(CONF_HOURS, 2)): HOURS,
+                vol.Required(CONF_IN_A_ROW, default=defaults.get(CONF_IN_A_ROW, True)): BooleanSelector(),
+                vol.Required(CONF_START, default=defaults.get(CONF_START, "00:00:00")): TimeSelector(),
+                vol.Required(CONF_END, default=defaults.get(CONF_END, "00:00:00")): TimeSelector(),
+            }
+        )

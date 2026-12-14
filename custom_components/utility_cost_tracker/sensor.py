@@ -5,15 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from homeassistant.components.sensor import DOMAIN as PLATFORM
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import UtilityCostConfigEntry
-from .const import CONF_UTILITY, DOMAIN, ICONS
+from .entity import TrackerEntity, remove_left_behind
 from .forecast import TODAY, TOMORROW
 from .tariff import KIND_FIXED_FEE, covers
 from .tracker import Tracker
@@ -41,35 +40,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: UtilityCostConfigEntry, 
         # A fixed fee never lands in a period shorter than its own, so it gets no sensor for one.
         periods = [period for period in site.periods if item.kind != KIND_FIXED_FEE or covers(period, item.fee_period)]
         entities += [ItemCost(tracker, entry.subentries[item.item_id], period) for period in periods]
-    # Every sensor is on the site's one device, as Home Assistant ties a device to a single subentry. So no sensor is
-    # tied to a subentry, and the ones a removed item, element or period leaves behind are removed here.
-    registry = er.async_get(hass)
-    current = {entity.unique_id for entity in entities}
-    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registered.unique_id not in current:
-            registry.async_remove(registered.entity_id)
+    entities += [CheapestStart(tracker, entry.subentries[subentry_id]) for subentry_id in tracker.searches]
+    remove_left_behind(hass, entry, PLATFORM, entities)
     async_add_entities(entities)
 
 
-class TrackerSensor(SensorEntity):
-    _attr_has_entity_name = True
-    _attr_should_poll = False
-
-    _clock = False
-
-    def __init__(self, tracker: Tracker, key: str) -> None:
-        entry = tracker.entry
-        self._tracker = tracker
-        self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=entry.title)
-        self._attr_icon = ICONS.get(entry.data.get(CONF_UTILITY, "other"))
-
-    async def async_added_to_hass(self) -> None:
-        self.async_on_remove(self._tracker.async_add_listener(self._updated, self._clock))
-
-    @callback
-    def _updated(self) -> None:
-        self.async_write_ha_state()
+class TrackerSensor(TrackerEntity, SensorEntity):
+    """A cost, a price or a time of a site."""
 
 
 class CostSensor(TrackerSensor):
@@ -178,3 +155,20 @@ class ElementPrice(PriceSensor):
     def __init__(self, tracker: Tracker, subentry: ConfigSubentry) -> None:
         super().__init__(tracker, f"{subentry.subentry_id}_price", subentry.subentry_id)
         self._attr_translation_placeholders = {"name": subentry.title}
+
+
+class CheapestStart(TrackerSensor):
+    """When the cheapest hours under way started, or the next ones start."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_translation_key = "cheapest_start"
+    _clock = True
+
+    def __init__(self, tracker: Tracker, subentry: ConfigSubentry) -> None:
+        super().__init__(tracker, f"{subentry.subentry_id}_start")
+        self._subentry_id = subentry.subentry_id
+        self._attr_translation_placeholders = {"name": subentry.title}
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self._tracker.cheapest(self._subentry_id).start

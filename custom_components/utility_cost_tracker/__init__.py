@@ -13,7 +13,7 @@ from .card import async_add_card_resource, async_remove_card_resource, async_ser
 from .const import DOMAIN
 from .tracker import Tracker
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

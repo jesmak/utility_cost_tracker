@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,6 +17,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .cheapest import Cheapest, Search, cheapest, total_slots
 from .const import (
     CONF_ADDEND,
     CONF_CONSUMPTION_ENTITY,
@@ -24,7 +25,9 @@ from .const import (
     CONF_END,
     CONF_FACTOR,
     CONF_FEE_PERIOD,
+    CONF_HOURS,
     CONF_HUNDREDTH_SYMBOL,
+    CONF_IN_A_ROW,
     CONF_INCLUDES_TAX,
     CONF_INCOME,
     CONF_KIND,
@@ -49,6 +52,7 @@ from .const import (
     DEFAULT_HUNDREDTH_SYMBOL,
     DOMAIN,
     STORAGE_VERSION,
+    SUBENTRY_CHEAPEST,
     SUBENTRY_ELEMENT,
     SUBENTRY_ITEM,
 )
@@ -138,6 +142,19 @@ def site_of(entry: ConfigEntry) -> Site:
     )
 
 
+def searches_of(entry: ConfigEntry) -> dict[str, Search]:
+    return {
+        subentry.subentry_id: Search(
+            length=timedelta(hours=subentry.data[CONF_HOURS]),
+            start=time.fromisoformat(subentry.data[CONF_START]),
+            end=time.fromisoformat(subentry.data[CONF_END]),
+            in_a_row=subentry.data[CONF_IN_A_ROW],
+        )
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_CHEAPEST
+    }
+
+
 class Tracker:
     """Keeps one site's ledger up to date and tells its sensors when it changes."""
 
@@ -148,6 +165,10 @@ class Tracker:
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.prices = PriceHistory()
         self._prices_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.prices")
+        # What the cheapest hours are looked for by, and the total prices they are chosen from. Those are the kept ones, which
+        # still have the hours before midnight of a window that runs over it.
+        self.searches = searches_of(entry)
+        self._totals: list[Slot] = []
         self._listeners: list[Callable[[], None]] = []
         self._clock_listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[CALLBACK_TYPE] = []
@@ -172,6 +193,7 @@ class Tracker:
             self.ledger.load(stored, (item.item_id for item in self.site.items))
         if prices_stored := await self._prices_store.async_load():
             self.prices.load(prices_stored)
+            self._totals = total_slots(self.prices.slots())
         self.ledger.roll(dt_util.now())
         for source in self.site.sources():
             value = number(self.hass.states.get(source))
@@ -224,6 +246,9 @@ class Tracker:
     def _known(self) -> list[PricedSlot]:
         return known_prices(self.ledger, self.spot, self._scale(), dt_util.now().tzinfo)
 
+    def cheapest(self, subentry_id: str) -> Cheapest:
+        return cheapest(self.searches[subentry_id], self._totals, dt_util.now())
+
     def item_prices(self) -> dict[str, list[tuple[Slot, float]]]:
         """What the sensor-priced items cost per unit in each coming slot."""
         now = dt_util.now()
@@ -245,6 +270,7 @@ class Tracker:
         if self.spot:
             self.prices.add_predicted(self.predicted(), now)
         self.prices.prune(now)
+        self._totals = total_slots(self.prices.slots())
         self._prices_store.async_delay_save(self.prices.dump, SAVE_DELAY)
 
     @callback

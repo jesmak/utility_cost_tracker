@@ -243,6 +243,55 @@
         "no_elements": "Add a cost element first. Every item belongs to one.",
         "reconfigure_successful": "Saved."
       }
+    },
+    "cheapest_hours": {
+      "initiate_flow": {
+        "user": "Add cheapest hours",
+        "reconfigure": "Edit cheapest hours"
+      },
+      "entry_type": "Cheapest hours",
+      "step": {
+        "user": {
+          "title": "Cheapest hours",
+          "description": "Finds the cheapest hours of the day, or of a part of it, such as for a dishwasher or a water heater.",
+          "data": {
+            "name": "Name",
+            "hours": "How many hours",
+            "in_a_row": "In a row",
+            "start": "From",
+            "end": "Until"
+          },
+          "data_description": {
+            "name": "Such as Dishwasher.",
+            "in_a_row": "Turn this off for something that can stop and go on later, such as a water heater. The cheapest times are then chosen one by one, in steps as long as the price sensor's, such as 15 minutes.",
+            "start": "The hours are looked for between these times. They are chosen once the prices for all of that time are known.",
+            "end": "An end before the start runs over midnight, such as 22:00 to 07:00. The same time for both means all day."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit cheapest hours",
+          "description": "Changes take effect right away.",
+          "data": {
+            "name": "Name",
+            "hours": "How many hours",
+            "in_a_row": "In a row",
+            "start": "From",
+            "end": "Until"
+          },
+          "data_description": {
+            "in_a_row": "Turn this off for something that can stop and go on later, such as a water heater. The cheapest times are then chosen one by one, in steps as long as the price sensor's, such as 15 minutes.",
+            "start": "The hours are looked for between these times. They are chosen once the prices for all of that time are known.",
+            "end": "An end before the start runs over midnight, such as 22:00 to 07:00. The same time for both means all day."
+          }
+        }
+      },
+      "error": {
+        "too_long": "There aren't that many hours between these times."
+      },
+      "abort": {
+        "no_changing_price": "Add an item with a price from a sensor first. The hours are chosen by its coming prices.",
+        "reconfigure_successful": "Saved."
+      }
     }
   },
   "selector": {
@@ -327,7 +376,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "cheapest_now": { "name": "{name}, cheapest hours now" }
+    },
     "sensor": {
+      "cheapest_start": { "name": "{name}, cheapest hours start" },
       "site_tax_hour": { "name": "Tax this hour" },
       "site_tax_day": { "name": "Tax today" },
       "site_tax_week": { "name": "Tax this week" },

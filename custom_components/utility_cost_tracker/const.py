@@ -4,6 +4,7 @@ DOMAIN = "utility_cost_tracker"
 
 SUBENTRY_ELEMENT = "element"
 SUBENTRY_ITEM = "item"
+SUBENTRY_CHEAPEST = "cheapest_hours"
 
 CONF_UTILITY = "utility"
 CONF_CONSUMPTION_ENTITY = "consumption_entity"
@@ -34,6 +35,8 @@ CONF_START = "start"
 CONF_END = "end"
 CONF_WEEKDAYS = "weekdays"
 CONF_MONTHS = "months"
+CONF_HOURS = "hours"
+CONF_IN_A_ROW = "in_a_row"
 
 DEFAULT_PERIODS = ["day", "month", "year"]
 
