@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -88,6 +88,21 @@ def test_a_week_is_kept_and_stored() -> None:
     loaded.load(history.dump())
     assert loaded.known == history.known
     assert loaded.predicted == history.predicted
+
+
+def test_the_hour_that_comes_twice_in_the_autumn_is_kept_twice() -> None:
+    # The clocks go back from 04 to 03 on 25 October 2026.
+    first = at(2026, 10, 25, 2).astimezone(UTC)
+    slots = [
+        PricedSlot((first + timedelta(hours=n)).astimezone(TZ), (first + timedelta(hours=n + 1)).astimezone(TZ), {"total": float(n)})
+        for n in range(4)
+    ]
+    history = PriceHistory()
+    history.add_known(slots[:2], first)
+    history.add_predicted(slots, first)
+    assert [row[2] for row in history.predictions()] == [2.0, 3.0]
+    history.add_known(slots, first)
+    assert [slot.prices["total"] for slot in history.slots()] == [0.0, 1.0, 2.0, 3.0]
 
 
 @pytest.fixture
