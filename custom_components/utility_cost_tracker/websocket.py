@@ -7,7 +7,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .const import CONF_UTILITY, DOMAIN
@@ -23,12 +23,22 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_item_prices)
 
 
+def _site_entry(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> ConfigEntry | None:
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if entry is None or entry.domain != DOMAIN:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+        return None
+    if entry.state is not ConfigEntryState.LOADED:
+        # Such as while Home Assistant starts. The cards then say that the site is unavailable, not that it is gone.
+        connection.send_error(msg["id"], "not_loaded", "The site isn't loaded")
+        return None
+    return entry
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/site", vol.Required("entry_id"): str})
 @websocket_api.async_response
 async def ws_site(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    entry = hass.config_entries.async_get_entry(msg["entry_id"])
-    if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+    if (entry := _site_entry(hass, connection, msg)) is None:
         return
     tracker = entry.runtime_data
     if tracker.removed is None:
@@ -103,9 +113,7 @@ async def ws_site(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
 @callback
 def ws_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """The site's prices by slot: those known, past ones included, those predicted ahead, and what was predicted."""
-    entry = hass.config_entries.async_get_entry(msg["entry_id"])
-    if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+    if (entry := _site_entry(hass, connection, msg)) is None:
         return
     tracker = entry.runtime_data
 
@@ -127,9 +135,7 @@ def ws_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, m
 @callback
 def ws_item_prices(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """The sensor-priced items' known prices from now on, per unit of the site's meter: before tax, and the tax."""
-    entry = hass.config_entries.async_get_entry(msg["entry_id"])
-    if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "No such site")
+    if (entry := _site_entry(hass, connection, msg)) is None:
         return
     connection.send_result(
         msg["id"],

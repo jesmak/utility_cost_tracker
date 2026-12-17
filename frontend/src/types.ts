@@ -1,25 +1,28 @@
-import type { ActionConfig, LovelaceCardConfig } from "./hass";
+import type { LovelaceCardConfig } from "./hass";
 import type { SizeConfig } from "./list-size";
 import type { Period } from "./periods";
 
-/** What a tap, a hold and a double tap on a figure do, each for the figure's own sensor. */
-export interface ActionsConfig {
-    tap_action?: ActionConfig;
-    hold_action?: ActionConfig;
-    double_tap_action?: ActionConfig;
-}
+/** `auto` is the utility's icon, `custom` is `icon`, and no icon without one. */
+export type IconMode = "auto" | "custom";
+export const ICON_MODES: IconMode[] = ["auto", "custom"];
 
 /** What both cards have. */
-export interface SiteCardConfig extends LovelaceCardConfig, SizeConfig, ActionsConfig {
+export interface SiteCardConfig extends LovelaceCardConfig, SizeConfig {
     /** The site's config entry. */
     site?: string;
     layout?: string;
     /** The site's name when left out. A title of spaces is none. */
     title?: string | null;
-    /** The utility's icon when left out. */
-    icon?: string;
+    icon_mode?: IconMode | null;
+    /** The user's own icon, with `icon_mode: custom`. */
+    icon?: string | null;
     /** The chart's height in a sections view's rows, its axis included. */
     chart_rows?: number | null;
+}
+
+/** An icon without a mode is the user's own. */
+export function iconModeOf(config: SiteCardConfig | undefined): IconMode {
+    return config?.icon_mode ?? (config?.icon?.trim() ? "custom" : "auto");
 }
 
 export type CostLayout = "full" | "compact" | "line";

@@ -66,6 +66,8 @@ export interface UtilityPriceCardConfig extends SiteCardConfig, Partial<Record<P
     /** Whether a prediction's chart that starts now has the known prices, rather than what was predicted of them. */
     show_known_prices?: boolean;
     color_by?: ColorBy;
+    /** Whether the icon takes the colour of the threshold the price now reaches. Left out, it does. */
+    icon_color?: boolean | null;
     /** Colours for elements, by their ids: Home Assistant's named colours or any CSS colours. Others keep the theme's. */
     colors?: Record<string, string>;
     /** What is shown first, or always without the toggle. */

@@ -2,6 +2,8 @@
  * Calendar periods in Home Assistant's own time zone, which is the one the integration counts its periods in and the
  * recorder its days and months, whatever zone the browser is in.
  */
+import { dateFormat } from "./format";
+
 export type Period = "hour" | "day" | "week" | "month" | "year";
 
 export const PERIODS: Period[] = ["hour", "day", "week", "month", "year"];
@@ -127,6 +129,6 @@ export function hourOf(at: number, zone: string | undefined): number {
 
 /** A time of day. A 12-hour clock's hour has no leading zero. */
 export function clock(at: number, language: string, zone: string | undefined): string {
-    const twelve = new Intl.DateTimeFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
-    return new Intl.DateTimeFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
+    const twelve = dateFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
+    return dateFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
 }

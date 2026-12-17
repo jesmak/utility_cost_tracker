@@ -11,6 +11,7 @@ import { state } from "lit/decorators.js";
 import { DOMAIN, PRICES_MS } from "./const";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
+import { nothingToShow, segments } from "./look";
 import { clock, hourOf, periodStart, shift } from "./periods";
 import { LEGEND_SHARE, NUMBER_GAP, NUMBER_HEIGHT, PLOT_SIDE, alongBars, labelFits, numbersRoom } from "./plot";
 import "./price-editor";
@@ -56,6 +57,7 @@ import {
 import type { Part, Prediction, PriceRows, Prices, Slot, Stretch } from "./prices";
 import { decimals, niceUp } from "./scale";
 import { SiteCard, firstSite } from "./site-card";
+import type { Trouble } from "./site-card";
 import {
     CHART_HEADING,
     CHART_ROWS,
@@ -167,6 +169,9 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
         }
         if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
             this.fail("invalid_color_by");
+        }
+        if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+            this.fail("invalid_option", ["icon_color"]);
         }
         if (config.scope != null && !SCOPES.includes(config.scope)) {
             this.fail("invalid_scope");
@@ -340,8 +345,17 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
             return nothing;
         }
         const shown = this.site && this.rows ? this.shown(this.site, this.rows) : undefined;
-        const message = !this.config.site ? "no_site" : shown ? undefined : this.rows ? "no_prices" : this.failed;
-        return this.card(this.isLine() ? this.row(shown) : this.full(shown), message);
+        return this.card(this.isLine() ? this.row(shown) : this.full(shown), shown ? undefined : this.unpriced());
+    }
+
+    /** Why there are no prices to show. Nothing while they are read. */
+    private unpriced(): Trouble | undefined {
+        // Only a price sensor gives a site prices by slot, so without one there is nothing to wait for.
+        return this.rows && !this.site?.items.some((item) => item.kind === "sensor")
+            ? { kind: "missing", text: "no_price_sensor" }
+            : this.rows
+              ? { kind: "unavailable", text: "no_prices" }
+              : this.trouble("no_prices");
     }
 
     private row(shown?: Shown): TemplateResult {
@@ -361,6 +375,7 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
                       },
                   ]
                 : [],
+            this.iconColor(current),
         );
     }
 
@@ -377,11 +392,12 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
                           "big",
                       )
                     : nothing,
+                this.iconColor(current),
             )}
             <div class="look-sub">${this.told(shown)}</div>
             ${
                 toggled
-                    ? this.segments(
+                    ? segments(
                           (shown ? SCOPES : []).map((value) => ({
                               value,
                               name: value === "all" ? this.text("card.whole_price") : this.movers(shown!),
@@ -490,7 +506,9 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
         return html`<div class="chart ${name}" style="flex-basis: ${height}px">
             ${name === "ahead" ? this.chartHeading(this.text("card.prediction")) : nothing}
             <div class="frame">
-                <div class="look-plot">${text ? html`<span class="empty">${text}</span>` : nothing}</div>
+                <div class="look-plot">
+                    ${text ? nothingToShow("mdi:cloud-off-outline", text, { middle: true, beside: this.low }) : nothing}
+                </div>
             </div>
             <div class="axis"></div>
         </div>`;
@@ -602,6 +620,11 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
     /** Whether there are thresholds to colour the figures by. */
     private tinted(): boolean {
         return this.config?.color_by === "thresholds" && sortedThresholds(this.config.thresholds).length > 0;
+    }
+
+    /** The icon's colour, by the threshold the price now reaches. */
+    private iconColor(current: Slot | undefined): string | undefined {
+        return current && this.tinted() && this.config?.icon_color !== false ? this.threshold(current) : undefined;
     }
 
     /** The colour of a figure of one slot. */

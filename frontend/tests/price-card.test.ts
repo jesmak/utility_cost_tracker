@@ -23,21 +23,22 @@ function rows(energy: (hour: number) => number = (hour) => hour): PriceRows {
     };
 }
 
-function hass(answer: () => PriceRows): HomeAssistant {
+function hass(answer: () => PriceRows, from = site()): HomeAssistant {
     return {
         locale: { language: "en" },
         config: { time_zone: "Europe/Helsinki" },
-        callWS: async <T>(message: Record<string, unknown>) => (message.type === "utility_cost_tracker/site" ? site() : answer()) as T,
+        callWS: async <T>(message: Record<string, unknown>) => (message.type === "utility_cost_tracker/site" ? from : answer()) as T,
     };
 }
 
-async function show(config: Record<string, unknown> = {}, answer: () => PriceRows = rows): Promise<UtilityPriceCard> {
+async function show(config: Record<string, unknown> = {}, answer: () => PriceRows = rows, from = site()): Promise<UtilityPriceCard> {
     const card = document.createElement("utility-price-card") as UtilityPriceCard;
     card.setConfig({ type: "custom:utility-price-card", site: "home", ...config });
-    card.hass = hass(answer);
+    card.hass = hass(answer, from);
     document.body.append(card);
     await vi.waitFor(() => {
-        if (!card.renderRoot.querySelector(".look-title, .look-line-main, .message")?.textContent?.trim()) throw new Error("not read yet");
+        if (!card.renderRoot.querySelector(".look-title, .look-line-main, .look-message")?.textContent?.trim())
+            throw new Error("not read yet");
     });
     await card.updateComplete;
     return card;
@@ -155,7 +156,7 @@ describe("the price card", () => {
 
     it("switches to the changing price alone, and starts from the one set", async () => {
         const card = await show();
-        const [total, changing] = all(card, ".segment") as HTMLButtonElement[];
+        const [total, changing] = all(card, ".look-segment") as HTMLButtonElement[];
         expect([total, changing].map((button) => button.textContent?.trim())).toEqual(["Total price", "Energy"]);
         changing.click();
         await card.updateComplete;
@@ -168,7 +169,7 @@ describe("the price card", () => {
         expect(text(card, ".big")).toBe("15.00 c/kWh");
 
         const set = await show({ scope: "changing", show_toggle: false });
-        expect(all(set, ".segment")).toHaveLength(0);
+        expect(all(set, ".look-segment")).toHaveLength(0);
         expect(text(set, ".big")).toBe("10.00 c/kWh");
     });
 
@@ -227,7 +228,23 @@ describe("the price card", () => {
         const none = { ahead: [], predicted: [] };
         expect(all(await show({ show_chart: false }, () => ({ ...rows(), ...none })), ".chart, .look-legend")).toHaveLength(0);
         // A site that has had one keeps its chart's place while there is none.
-        expect(text(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".ahead .empty")).toBe("No prediction right now");
+        expect(text(await show({ show_chart: false }, () => ({ ...rows(), ahead: [] })), ".ahead .look-message")).toBe(
+            "The prediction is not available right now",
+        );
+    });
+
+    it("has a message's icon beside its text in a plot too low for both", async () => {
+        const element = await show({}, () => ({ ...rows(), ahead: [] }));
+        const beside = async (height: number) => {
+            vi.spyOn(all(element, "ha-card")[0] as HTMLElement, "offsetWidth", "get").mockReturnValue(500);
+            vi.spyOn(all(element, ".ahead .look-plot")[0], "clientHeight", "get").mockReturnValue(height);
+            element.requestUpdate();
+            await element.updateComplete;
+            await element.updateComplete;
+            return all(element, ".look-beside").length;
+        };
+        expect(await beside(34)).toBe(1);
+        expect(await beside(80)).toBe(0);
     });
 
     it("has the legend on the first chart, whose scale leaves room for it over the bars", async () => {
@@ -446,9 +463,15 @@ describe("the price card", () => {
     });
 
     it("says when the site has no prices, and refuses settings it can't use", async () => {
-        expect(text(await show({}, () => ({ known: [], ahead: [], predicted: [] })), ".message")).toBe(
-            "The site has no known prices right now",
-        );
+        const none = () => ({ known: [], ahead: [], predicted: [] });
+        expect(text(await show({}, none), ".look-message")).toBe("The site's prices are not available right now");
+        // Nothing to wait for on a site whose prices are all fixed.
+        const fixed = { ...site(), items: site().items.filter((item) => item.kind !== "sensor") };
+        expect(text(await show({}, none, fixed), ".look-message")).toBe("The selected site has no price sensor");
+        const failing = () => {
+            throw { code: "not_loaded" };
+        };
+        expect(text(await show({}, failing), ".look-message")).toBe("The site's prices are not available right now");
         const card = document.createElement("utility-price-card") as UtilityPriceCard;
         for (const bad of [
             { show_tiles: false },
@@ -459,6 +482,7 @@ describe("the price card", () => {
             { hours_past: -1 },
             { hours_future: "x" },
             { color_by: "mood" },
+            { icon_color: "red" },
             { scope: "x" },
             { prediction_days: 0 },
             { price_soft_max: 0 },
@@ -526,6 +550,43 @@ describe("the price card", () => {
         expect(all(card, ".level")).toHaveLength(0);
         // Without the chart there is nothing to light.
         expect(all(await show({ show_chart: false }), "button.tile")).toHaveLength(0);
+    });
+
+    it("colours the icon by the threshold the current price reaches, unless told not to", async () => {
+        const thresholds = [
+            { value: 0, color: "green" },
+            { value: 15, color: "red" },
+        ];
+        const color = async (config: Record<string, unknown>, answer = rows) =>
+            (all(await show(config, () => answer()), ".look-disc")[0] as HTMLElement).style.getPropertyValue("--look-state");
+        // The price now is 15.
+        for (const layout of ["full", "line"]) {
+            const by = { layout, color_by: "thresholds", thresholds };
+            expect(await color(by)).toContain("red");
+            expect(await color({ ...by, icon: "mdi:home" })).toContain("red");
+            expect(await color({ ...by, threshold_element: "energy" })).toContain("green");
+            expect(await color({ ...by, icon_color: false })).toBe("");
+            expect(await color({ ...by, color_by: "elements" })).toBe("");
+            expect(await color({ ...by, thresholds: [] })).toBe("");
+            // Once the known prices have ended there is none now.
+            expect(await color(by, () => ({ ...rows(), known: rows().known.slice(0, 5) }))).toBe("");
+        }
+    });
+
+    it("offers the icon's colour only with thresholds and an icon", async () => {
+        const editor = document.createElement("utility-price-card-editor");
+        editor.hass = hass(rows);
+        document.body.append(editor);
+        const offered = async (config: Record<string, unknown>) => {
+            editor.setConfig({ type: "", site: "home", ...config });
+            await editor.updateComplete;
+            const form = editor.renderRoot.querySelector("ha-form") as unknown as { schema: { name: string }[] };
+            return form.schema.some((entry) => entry.name === "icon_color");
+        };
+        expect(await offered({})).toBe(false);
+        expect(await offered({ color_by: "thresholds" })).toBe(true);
+        expect(await offered({ color_by: "thresholds", icon: "mdi:home" })).toBe(true);
+        expect(await offered({ color_by: "thresholds", icon_mode: "custom" })).toBe(false);
     });
 
     it("is a line with the price now and the cheapest time", async () => {

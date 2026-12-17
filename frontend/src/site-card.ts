@@ -1,38 +1,51 @@
 /**
  * What the cost card and the price card share: the site they show, the line that opens the whole card in a dialog, the
- * gestures on a figure that stands for a sensor, how the card fits its width, and the texts and numbers in the viewer's
- * own language. Neither card's height depends on anything measured here but the length of a bill.
+ * figures that open their sensors, how the card fits its width, and the texts and numbers in the viewer's own language. Neither card's height depends on anything measured here but the length of a bill.
  */
 import { LitElement, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
-import { GestureDetector, isTappable } from "./actions";
-import type { Gesture } from "./actions";
 import { DOMAIN, ICONS } from "./const";
-import type { HomeAssistant } from "./hass";
+import { dateFormat, numberFormat } from "./format";
+import type { EntityRegistryEntry, HomeAssistant } from "./hass";
 import { gridRows, heightStyle, removedOptions, validHeight, validListRows, validRows } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, markBar, measureLine, placeDialog } from "./look";
+import { fitSegments, lineRest, markBar, measureLine, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import { drawnScale, fitLegend } from "./plot";
 import { CHART_ROWS, rowsFor, spread, validChartRows, wholeRowsFor } from "./size";
+import { ICON_MODES, iconModeOf } from "./types";
 import type { Site, SiteCardConfig } from "./types";
 
 /** A card narrower than this has 12 px of padding. */
 const NARROW_PX = 400;
-/** What a segment has beside its name: the icon with its gap and the padding. The chosen one's bolder name is wider. */
-const SEGMENT = { icon: 20, padding: 12, bold: 1.04 };
+/** A plot lower than this has a message's icon beside its text. */
+const MESSAGE_PX = 52;
+/** The card's parts that have the gaps between them. The line under the title belongs to the header. */
+const PARTS = [".look-header", ".look-segments", ".amounts", ".estimate", ".share", ".chart", ".list", ".length", ".tiles"];
 /** What holds a card to a height or a layout, which the whole card in a line's dialog is without. */
 const OWN_OPTIONS = ["layout", "rows", "height", "grid_options", "layout_options"];
 
-/** What the control that chooses what the card shows has in its segments, by the room there is. */
-type SegmentsShow = "both" | "names" | "icons";
+/** Why the card can't show its site, with its text's key in `common`. */
+export interface Trouble {
+    kind: "setup" | "missing" | "unavailable";
+    text: string;
+}
 
-export interface SegmentOption<T> {
-    value: T;
-    name: string;
-    icon: string;
+/** The integration's own entities in a registry, which are looked up again only when the registry changes. */
+const own = new WeakMap<object, EntityRegistryEntry[]>();
+
+function ownEntities(entities: HomeAssistant["entities"]): EntityRegistryEntry[] {
+    if (!entities) {
+        return [];
+    }
+    let found = own.get(entities);
+    if (!found) {
+        found = Object.values(entities).filter((entity): entity is EntityRegistryEntry => entity?.platform === DOMAIN);
+        own.set(entities, found);
+    }
+    return found;
 }
 
 /** The first site there is, so the card picker's preview shows something. */
@@ -50,10 +63,11 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
     @property({ attribute: false }) public layout?: string;
     @state() protected config?: Config;
     @state() protected site?: Site;
-    /** A text key of what went wrong reading the site. */
-    @state() protected failed?: string;
+    /** What went wrong reading the site. */
+    @state() protected failed?: "not_found" | "unavailable";
     @state() private narrow = false;
-    @state() private segmentsShow: SegmentsShow = "both";
+    /** A plot with a message in it is too low for the icon over the text. */
+    @state() protected low = false;
     @state() private lineFit: LineFit = { rest: "words", label: true };
     /** The share of its chart's height the legend takes, which the chart's scale is ended so far over its bars for. */
     @state() protected headroom = 0;
@@ -64,7 +78,6 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
     protected reads = 0;
     private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measure());
     private observed?: Element;
-    private readonly gestures = new Map<string, GestureDetector>();
     /** The whole card, drawn in the line's dialog while it is open. */
     private inner?: SiteCard<Config>;
 
@@ -95,10 +108,8 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         this.stopFollowing();
         this.resizes?.disconnect();
         this.observed = undefined;
-        for (const gestures of this.gestures.values()) {
-            gestures.dispose();
-        }
-        this.gestures.clear();
+        // Off the page a dialog keeps its open attribute, and would come back open but no longer placed over the line.
+        this.renderRoot.querySelector<HTMLDialogElement>("dialog[open]")?.close();
     }
 
     private readonly touched = (event: Event) => {
@@ -159,6 +170,9 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         if (!validChartRows(config.chart_rows, CHART_ROWS)) {
             this.fail("invalid_option", ["chart_rows"]);
         }
+        if (config.icon_mode != null && !ICON_MODES.includes(config.icon_mode)) {
+            this.fail("invalid_option", ["icon_mode"]);
+        }
     }
 
     protected isLine(): boolean {
@@ -176,7 +190,7 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
 
     /** Left to itself the card has rows by what its site is made of, so it asks for none, which fits the cell to it. */
     public getGridOptions(): Record<string, unknown> {
-        const columns = { columns: 12, min_columns: this.leastColumns() };
+        const columns = { columns: 12, min_columns: this.leastColumns(), max_columns: 12 };
         if (this.isLine()) {
             return { ...columns, rows: 1, min_rows: 1, max_rows: 1 };
         }
@@ -193,13 +207,24 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         return !this.isLine() && heightStyle(this.config ?? {}, this.layout) !== "";
     }
 
-    /** The card around its content, or around a message in its place, which leaves the height as it is. */
-    protected card(content: TemplateResult, message?: string): TemplateResult {
+    /** The card around its content, or around what keeps it from showing any, which leaves the height as it is. */
+    protected card(content: TemplateResult, trouble?: Trouble): TemplateResult {
         const line = this.isLine();
         const height = line ? "height: 56px" : heightStyle(this.config ?? {}, this.layout) || `height: ${wholeRowsFor(this.ownHeight())}px`;
+        // The dialog is there over a trouble too, so one that is open stays open.
         return html`<ha-card class="${this.narrow ? "narrow" : ""} ${line ? "line" : ""} ${this.held() ? "held" : ""}" style=${height}>
-            ${message ? html`<div class="message">${this.text(`common.${message}`)}</div>` : content}
-        </ha-card>`;
+                ${trouble ? this.without(trouble) : content}
+            </ha-card>
+            ${
+                line
+                    ? html`<dialog
+                          class="look-dialog"
+                          aria-label=${this.heading() || nothing}
+                          @close=${this.dialogClosed}
+                          @click=${this.dialogClick}
+                      ></dialog>`
+                    : nothing
+            }`;
     }
 
     // ---- Parts ----
@@ -209,57 +234,87 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         return (this.config?.title || this.site?.name || "").trim();
     }
 
-    protected icon(): string {
-        return this.config?.icon || (ICONS[this.site?.utility ?? ""] ?? ICONS.other);
+    /** The icon's disc, in the colour of what the card shows where it has one, or nothing without an icon. */
+    private disc(color?: string): TemplateResult | typeof nothing {
+        const icon = iconModeOf(this.config) === "custom" ? this.config?.icon?.trim() : (ICONS[this.site?.utility ?? ""] ?? ICONS.other);
+        return icon
+            ? html`<div class="look-disc" style=${color ? `--look-state: ${color}` : nothing}><ha-icon .icon=${icon}></ha-icon></div>`
+            : nothing;
     }
 
-    protected head(aside: TemplateResult | typeof nothing): TemplateResult {
-        const title = this.heading();
+    protected head(aside: TemplateResult | typeof nothing, color?: string): TemplateResult {
+        return this.header(this.heading(), this.disc(color), aside);
+    }
+
+    private header(title: string, disc: TemplateResult | typeof nothing, aside: TemplateResult | typeof nothing = nothing): TemplateResult {
         return html`<div class="look-header">
-            <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
-            <span class="look-title" title=${title || nothing}>${title}</span>${aside}
+            ${disc}<span class="look-title" title=${title || nothing}>${title}</span>${aside}${this.closeButton()}
         </div>`;
     }
 
-    /** The control that chooses what the whole card shows. Without options yet, its frame alone. */
-    protected segments<T extends string>(options: SegmentOption<T>[], chosen: T | undefined, pick: (value: T) => void): TemplateResult {
-        return html`<div class="segments ${this.segmentsShow}" role="group">
-            ${options.map(
-                ({ value, name, icon }) =>
-                    html`<button
-                        type="button"
-                        class="segment ${value === chosen ? "on" : ""}"
-                        aria-pressed=${value === chosen}
-                        aria-label=${name}
-                        title=${this.segmentsShow === "icons" ? name : nothing}
-                        @click=${() => pick(value)}
-                    >
-                        ${this.segmentsShow === "names" ? nothing : html`<ha-icon .icon=${icon}></ha-icon>`}
-                        <span class="segment-name">${name}</span>
-                    </button>`,
-            )}
-        </div>`;
+    /** Whether this is the whole card in a line's dialog, which then has the dialog's close button in its header. */
+    private inDialog(): boolean {
+        return this.hasAttribute("in-dialog");
+    }
+
+    private closeButton(): TemplateResult | typeof nothing {
+        return this.inDialog()
+            ? html`<button
+                  type="button"
+                  class="close"
+                  title=${this.text("card.close")}
+                  aria-label=${this.text("card.close")}
+                  @click=${() => this.closest("dialog")?.close()}
+              >
+                  <ha-icon icon="mdi:close"></ha-icon>
+              </button>`
+            : nothing;
+    }
+
+    /** What keeps the card from showing its site. `unavailable` is the text of a failure that passes. */
+    protected trouble(unavailable: string): Trouble | undefined {
+        if (!this.config?.site) {
+            return { kind: "setup", text: "no_site" };
+        }
+        return (
+            this.failed &&
+            (this.failed === "not_found" ? { kind: "missing", text: "not_found" } : { kind: "unavailable", text: unavailable })
+        );
+    }
+
+    /** The trouble in the middle of the card, under what the configuration itself gives the header. */
+    private without({ kind, text }: Trouble): TemplateResult {
+        const said = (beside: boolean) => problem(kind, this.text(`common.${text}`), { beside });
+        if (this.isLine()) {
+            return html`<div class="look-line look-line-inset">${said(true)}</div>`;
+        }
+        const config = this.config!;
+        const title = (config.title ?? "").trim();
+        const disc = iconModeOf(config) === "custom" ? this.disc() : nothing;
+        const headed = Boolean(title) || disc !== nothing || this.inDialog();
+        // Two rows have no room for the icon over the text under a header.
+        const rows = gridRows(config) ?? rowsFor(this.ownHeight());
+        return html`${headed ? this.header(title, disc) : nothing}${said(headed && rows < 3)}`;
     }
 
     // ---- The line and its dialog ----
 
     /** The card in one row, which opens the whole card in a dialog. */
-    protected line(main: TemplateResult | string, rest: LinePart[]): TemplateResult {
+    protected line(main: TemplateResult | string, rest: LinePart[], color?: string): TemplateResult {
         const title = this.heading();
         return html`<div
-                class="look-line look-line-inset tap look-fit-${this.lineFit.rest}"
-                role="button"
-                tabindex="0"
-                aria-haspopup="dialog"
-                title=${title || nothing}
-                @click=${this.openDialog}
-                @keydown=${(event: KeyboardEvent) => this.pressed(event, this.openDialog)}
-            >
-                <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
-                <span class="look-line-main">${main}</span>
-                ${lineRest(rest, this.lineFit)}
-            </div>
-            <dialog class="look-dialog" aria-label=${title || nothing} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>`;
+            class="look-line look-line-inset tap look-fit-${this.lineFit.rest}"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            title=${title || nothing}
+            @click=${this.openDialog}
+            @keydown=${(event: KeyboardEvent) => this.pressed(event, this.openDialog)}
+        >
+            ${this.disc(color)}
+            <span class="look-line-main">${main}</span>
+            ${lineRest(rest, this.lineFit)}
+        </div>`;
     }
 
     private readonly openDialog = (): void => {
@@ -320,62 +375,33 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         }
     }
 
-    // ---- Tap, hold and double tap ----
+    // ---- The figures' sensors ----
 
     /** The site's own sensor with a translation key. None for one that is disabled, which the frontend doesn't list. */
     protected sensor(key: string): string | undefined {
         const { entities, devices } = this.hass ?? {};
         const entry = this.config?.site;
-        return Object.values(entities ?? {}).find(
-            (entity) =>
-                entity?.platform === DOMAIN &&
-                entity.translation_key === key &&
-                devices?.[entity.device_id ?? ""]?.config_entries.includes(entry ?? ""),
+        return ownEntities(entities).find(
+            (entity) => entity.translation_key === key && devices?.[entity.device_id ?? ""]?.config_entries.includes(entry ?? ""),
         )?.entity_id;
     }
 
-    /** A figure that stands for a sensor, which takes the gestures, or the figure alone when there is nothing to open. */
+    /** A figure that stands for a sensor, which a press opens, or the figure alone when there is nothing to open. */
     protected tappable(entity: string | undefined, content: TemplateResult | string, part = "", title?: string): TemplateResult {
-        if (!entity || !isTappable(this.config ?? {})) {
+        if (!entity) {
             return html`<span class=${part} title=${title ?? nothing}>${content}</span>`;
         }
-        const gestures = this.gesturesFor(entity);
+        const open = () =>
+            this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: entity }, bubbles: true, composed: true }));
         return html`<span
             class="${part} tap"
             role="button"
             tabindex="0"
             title=${title ?? nothing}
-            @pointerdown=${(event: PointerEvent) => gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => gestures.pointerUp()}
-            @click=${() => gestures.click()}
-            @keydown=${(event: KeyboardEvent) => this.pressed(event, () => gestures.click())}
+            @click=${open}
+            @keydown=${(event: KeyboardEvent) => this.pressed(event, open)}
             >${content}</span
         >`;
-    }
-
-    private gesturesFor(entity: string): GestureDetector {
-        let detector = this.gestures.get(entity);
-        if (!detector) {
-            detector = new GestureDetector(
-                () => this.config,
-                (gesture) => this.act(entity, gesture),
-            );
-            this.gestures.set(entity, detector);
-        }
-        return detector;
-    }
-
-    private act(entity: string, gesture: Gesture): void {
-        const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-        this.dispatchEvent(
-            new CustomEvent("hass-action", {
-                detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-                bubbles: true,
-                composed: true,
-            }),
-        );
     }
 
     // ---- Measuring ----
@@ -389,8 +415,9 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         if (!card) {
             return;
         }
-        const parts = [...card.children].filter((part) => !part.classList.contains("look-sub"));
-        const charted = this.isLine() || card.querySelector(".chart") !== null;
+        const parts = card.querySelectorAll(`:scope > :is(${PARTS.join(", ")})`);
+        // A chart takes the room itself, and so does a trouble in the content's place.
+        const charted = this.isLine() || card.querySelector(".chart, .look-message") !== null;
         const { line, gap } = spread(charted ? 0 : card.offsetHeight - content, count, parts.length - 1);
         card.style.setProperty("--gap-grows", `${gap}px`);
         if (line) {
@@ -408,12 +435,10 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
             return;
         }
         this.narrow = card.offsetWidth < NARROW_PX;
-        const names = [...card.querySelectorAll<HTMLElement>(".segment-name")].map((name) => name.scrollWidth);
-        if (names.length) {
-            // The segments are equally wide, so the widest name decides.
-            const room = card.querySelector<HTMLElement>(".segments")!.clientWidth / names.length - SEGMENT.padding;
-            const widest = Math.max(...names) * SEGMENT.bold;
-            this.segmentsShow = widest + SEGMENT.icon <= room ? "both" : widest <= room ? "names" : "icons";
+        fitSegments(card);
+        const told = card.querySelector(".look-plot > .look-message")?.parentElement;
+        if (told) {
+            this.low = told.clientHeight < MESSAGE_PX;
         }
         if (this.isLine() && card.querySelector(".look-line")) {
             const fit = measureLine(card, this.lineFit);
@@ -430,7 +455,7 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
     // ---- Texts ----
 
     protected money(value: number, digits = 2): string {
-        return new Intl.NumberFormat(this.language(), {
+        return numberFormat(this.language(), {
             style: "currency",
             currency: this.site!.currency,
             minimumFractionDigits: digits,
@@ -439,11 +464,11 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
     }
 
     protected number(value: number, digits: number, most = digits): string {
-        return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
+        return numberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
     }
 
     protected format(at: number, options: Intl.DateTimeFormatOptions): string {
-        return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+        return dateFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
     }
 
     /** Home Assistant's own zone, which the integration's periods and the recorder's days are counted in. */

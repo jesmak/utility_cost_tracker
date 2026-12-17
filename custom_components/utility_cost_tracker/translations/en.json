@@ -49,6 +49,9 @@
       "not_positive": "The factor has to be more than zero.",
       "no_symbol": "Give a symbol for hundredths when prices are in hundredths."
     },
+    "create_entry": {
+      "default": "The utility cost and utility price cards' resource has now been added. Refresh your browser to make the cards usable and visible in the card picker."
+    },
     "abort": {
       "reconfigure_successful": "Saved."
     }

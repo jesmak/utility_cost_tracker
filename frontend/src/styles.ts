@@ -2,7 +2,7 @@
 import { css } from "lit";
 
 import { fadeStyles } from "./fade";
-import { lookDialog, lookHeader, lookLine, lookPlot, lookScroll, lookTip } from "./look";
+import { lookDialog, lookHeader, lookLine, lookMessage, lookPlot, lookScroll, lookSegments, lookTip } from "./look";
 import { plotStyles } from "./plot";
 import { PART_GAP } from "./size";
 
@@ -13,11 +13,15 @@ export const cardStyles = [
     lookPlot,
     lookTip,
     lookDialog,
+    lookSegments,
+    lookMessage,
     fadeStyles,
     plotStyles,
     css`
         :host {
             display: block;
+            /* For the card inside to fill the rows its cell is held to. */
+            height: 100%;
             --plot-grid: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
             --utility-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
             --utility-track: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
@@ -49,7 +53,7 @@ export const cardStyles = [
             flex: none;
         }
         /* The line under the title is a part of the header, so it takes the gap back. */
-        .look-header:has(.look-disc) + .look-sub {
+        .look-header + .look-sub {
             margin-top: calc(-${PART_GAP + 2}px - var(--gap-grows, 0px));
             white-space: nowrap;
             overflow: hidden;
@@ -58,16 +62,6 @@ export const cardStyles = [
         b {
             font-weight: 500;
             color: var(--primary-text-color);
-        }
-        .message {
-            font-size: 13px;
-            color: var(--secondary-text-color);
-        }
-        ha-card.line > .message {
-            padding: 16px 12px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
         }
         button {
             font: inherit;
@@ -85,7 +79,8 @@ export const cardStyles = [
             border-radius: 4px;
         }
         .tap:focus-visible,
-        .arrow:focus-visible {
+        .arrow:focus-visible,
+        .close:focus-visible {
             outline: 2px solid var(--primary-color);
             outline-offset: 1px;
         }
@@ -107,61 +102,6 @@ export const cardStyles = [
             font-weight: 400;
             color: var(--secondary-text-color);
         }
-        .segments {
-            display: flex;
-            height: 28px;
-            box-sizing: border-box;
-            border: 1px solid var(--divider-color);
-            border-radius: 14px;
-            overflow: hidden;
-        }
-        .segment {
-            flex: 1 1 0;
-            min-width: 0;
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-            padding: 0 4px;
-            font-size: 12px;
-            line-height: 16px;
-            white-space: nowrap;
-            color: var(--secondary-text-color);
-            --mdc-icon-size: 16px;
-        }
-        .segment ha-icon,
-        .arrow ha-icon {
-            display: flex;
-        }
-        .segment.on {
-            color: var(--primary-color);
-            font-weight: 500;
-            background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-        }
-        /* Out of the flow, but still laid out, so its width can be measured. */
-        .segments.icons .segment-name {
-            position: absolute;
-            visibility: hidden;
-        }
-        /* Inside the control, which clips. An outer ring would lose its sides. */
-        .segment:focus-visible {
-            outline: 2px solid var(--primary-color);
-            outline-offset: -2px;
-            border-radius: 14px;
-        }
-        /* What an empty chart says in the middle of its plot. */
-        .empty {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0 16px;
-            font-size: 13px;
-            text-align: center;
-            color: var(--secondary-text-color);
-        }
         .arrow {
             flex: none;
             display: flex;
@@ -173,16 +113,29 @@ export const cardStyles = [
             color: var(--secondary-text-color);
             --mdc-icon-size: 20px;
         }
+        .arrow ha-icon,
+        .close ha-icon {
+            display: flex;
+        }
+        .close {
+            flex: none;
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            margin: -4px -8px -4px 0;
+            border-radius: 50%;
+            color: var(--secondary-text-color);
+            --mdc-icon-size: 20px;
+        }
         .arrow:disabled {
             opacity: 0.3;
         }
         @media (hover: hover) {
-            .segment:not(.on):hover {
-                color: var(--primary-text-color);
-            }
-            .tap:not(.look-line):hover {
+            .tap:hover {
                 background: var(--utility-lit);
             }
+            .close:hover,
             .arrow:not(:disabled):hover {
                 color: var(--primary-text-color);
                 background: var(--utility-lit);

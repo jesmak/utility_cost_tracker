@@ -1,20 +1,20 @@
 /**
  * The cost card's visual editor, in the shared order: the layout, the title and the icon, the site, the parts shown with
- * each one's settings, the bill's greatest height and the interactions. A setting the layout or the parts have no use
+ * each one's settings, and the bill's greatest height. A setting the layout or the parts have no use
  * for is hidden and stays in the configuration. The card's height is set in YAML only.
  */
 import { defaultPositive } from "./cost";
-import { dropdown, interactionsSection, layoutField, listRowsField, shownField } from "./editor-parts";
+import { dropdown, layoutField, listRowsField, shownField } from "./editor-parts";
 import type { Text } from "./editor-parts";
 import { heightStyle } from "./list-size";
 import { PERIODS } from "./periods";
 import { SiteEditor, colorFields, numberField, partsFromTicks, siteFields, tidy } from "./site-editor";
 import type { FormData } from "./site-editor";
 import { CHART_ROWS, defaultCostRows } from "./size";
-import { COST_LAYOUTS, LAYOUT_PARTS, LINES, PARTS_SHOWN, POSITIVES, SOFT_MAXES, TAX_MODES, shows } from "./types";
+import { COST_LAYOUTS, LAYOUT_PARTS, LINES, PARTS_SHOWN, POSITIVES, SOFT_MAXES, TAX_MODES, iconModeOf, shows } from "./types";
 import type { UtilityCostCardConfig } from "./types";
 
-const DEFAULTS: FormData = { ...PARTS_SHOWN, layout: "full", tax: "included", lines: "all" };
+const DEFAULTS: FormData = { ...PARTS_SHOWN, layout: "full", icon_mode: "auto", tax: "included", lines: "all" };
 
 export class UtilityCostCardEditor extends SiteEditor<UtilityCostCardConfig> {
     protected readonly typed = ["title", "chart_rows", "list_rows", ...SOFT_MAXES];
@@ -26,6 +26,7 @@ export class UtilityCostCardEditor extends SiteEditor<UtilityCostCardConfig> {
             positive: this.site ? defaultPositive(this.site) : "costs",
             chart_rows: defaultCostRows(config),
             ...config,
+            icon_mode: iconModeOf(config),
             shown: LAYOUT_PARTS[config.layout ?? "full"].filter((part) => shows(config, part)),
         };
     }
@@ -40,7 +41,7 @@ export class UtilityCostCardEditor extends SiteEditor<UtilityCostCardConfig> {
         const list = bill || (shows(config, "show_legend") && shows(config, "show_share") && !chart);
         return [
             layoutField(COST_LAYOUTS, text),
-            ...siteFields(),
+            ...siteFields(config, text),
             {
                 name: "period",
                 selector: { select: { mode: "dropdown", options: followed.map((value) => ({ value, label: text(`periods.${value}`) })) } },
@@ -91,7 +92,6 @@ export class UtilityCostCardEditor extends SiteEditor<UtilityCostCardConfig> {
                   ]
                 : []),
             ...(list ? listRowsField(heightStyle(config, "grid") !== "") : []),
-            interactionsSection(),
         ];
     }
 

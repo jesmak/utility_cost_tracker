@@ -168,8 +168,12 @@ async def test_the_card_reads_a_site_over_the_websocket(
     assert site["sums"]["basic"] == pytest.approx({"amount": 10, "tax": 2.55})
     assert site["consumed"] == pytest.approx(2)
 
-    await client.send_json_auto_id({"type": "utility_cost_tracker/site", "entry_id": "nothing"})
-    assert (await client.receive_json())["error"]["code"] == "not_found"
+    # A site that exists but isn't loaded, as while Home Assistant starts, isn't gone.
+    await hass.config_entries.async_unload(entry.entry_id)
+    for command in ("site", "prices", "item_prices"):
+        for entry_id, code in (("nothing", "not_found"), (entry.entry_id, "not_loaded")):
+            await client.send_json_auto_id({"type": f"utility_cost_tracker/{command}", "entry_id": entry_id})
+            assert (await client.receive_json())["error"]["code"] == code
 
 
 async def test_a_zone_half_an_hour_off_utc_has_its_history_by_its_own_hours_and_days(

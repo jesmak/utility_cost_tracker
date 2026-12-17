@@ -1,10 +1,10 @@
 /**
  * The price card's visual editor, in the shared order: the layout, the title and the icon, the site, the parts shown
- * with each one's settings, and the interactions. A setting the layout or the parts have no use for is hidden and stays
+ * with each one's settings. A setting the layout or the parts have no use for is hidden and stays
  * in the configuration. The card's height is set in YAML only.
  */
 import { sells } from "./cost";
-import { dropdown, interactionsSection, layoutField, shownField } from "./editor-parts";
+import { dropdown, layoutField, shownField } from "./editor-parts";
 import type { Text } from "./editor-parts";
 import {
     COLOR_BY,
@@ -25,10 +25,13 @@ import { STRETCHES } from "./prices";
 import { SiteEditor, colorFields, numberField, partsFromTicks, siteFields, tidy } from "./site-editor";
 import type { FormData } from "./site-editor";
 import { CHART_ROWS, DEFAULT_PREDICTION_ROWS, DEFAULT_PRICE_ROWS, PREDICTION_ROWS } from "./size";
+import { iconModeOf } from "./types";
 
 const DEFAULTS: FormData = {
     ...Object.fromEntries(PRICE_PARTS.map((part) => [part, showsPart(undefined, part)])),
     layout: "full",
+    icon_mode: "auto",
+    icon_color: true,
     chart_rows: DEFAULT_PRICE_ROWS,
     prediction_rows: DEFAULT_PREDICTION_ROWS,
     hours_past: DEFAULT_HOURS_PAST,
@@ -92,6 +95,7 @@ export class UtilityPriceCardEditor extends SiteEditor<UtilityPriceCardConfig> {
         return {
             ...DEFAULTS,
             ...config,
+            icon_mode: iconModeOf(config),
             stretch_minutes: String(config.stretch_minutes ?? DEFAULT_STRETCH),
             prediction_start: predictionStart(config),
             shown: this.offered().filter((part) => showsPart(config, part)),
@@ -116,7 +120,7 @@ export class UtilityPriceCardEditor extends SiteEditor<UtilityPriceCardConfig> {
                 .join(" ");
         return [
             layoutField(PRICE_LAYOUTS, text),
-            ...siteFields(),
+            ...siteFields(config, text, config.color_by === "thresholds"),
             shownField(this.offered(), (part) => text(`editor.${part}`)),
             dropdown("scope", SCOPES, text),
             ...(known ? [numberField("chart_rows", CHART_ROWS[0], CHART_ROWS.at(-1)), numberField("hours_past", 0, 168, 1, "h")] : []),
@@ -188,7 +192,6 @@ export class UtilityPriceCardEditor extends SiteEditor<UtilityPriceCardConfig> {
                 : site && elements.length && charts
                   ? [colorFields(site, elements, text)]
                   : []),
-            interactionsSection(),
         ];
     }
 

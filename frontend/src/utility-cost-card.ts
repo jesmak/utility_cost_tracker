@@ -17,9 +17,11 @@ import { StatisticsCache, changesWithinHour, loadView } from "./data";
 import type { Column, View } from "./data";
 import "./editor";
 import { ScrollFade } from "./fade";
+import { numberFormat } from "./format";
 import type { HomeAssistant } from "./hass";
 import { filledHeights, listHeight } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
+import { nothingToShow, segments } from "./look";
 import { LEGEND_SHARE, NUMBER_GAP, NUMBER_HEIGHT, PLOT_SIDE, alongBars, numbersRoom } from "./plot";
 import { PARTS, PERIODS, clock, hourOf, periodStart, shift, weekNumber } from "./periods";
 import type { Period } from "./periods";
@@ -67,11 +69,7 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
 
     constructor() {
         super();
-        new ScrollFade(
-            this,
-            () => this.renderRoot.querySelectorAll<HTMLElement>(".look-scroll"),
-            () => "both",
-        );
+        new ScrollFade(this, () => this.renderRoot.querySelectorAll<HTMLElement>(".look-scroll"));
     }
 
     public static getConfigElement(): HTMLElement {
@@ -317,7 +315,7 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
                 : layout === "compact"
                   ? this.compact(site, view, bill)
                   : this.full(site, view, bill),
-            !this.config.site ? "no_site" : this.failed,
+            this.trouble("unavailable"),
         );
     }
 
@@ -336,7 +334,7 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
         )}
         ${
             shows(config, "show_periods")
-                ? this.segments(
+                ? segments(
                       followed.map((value) => ({ value, name: this.text(`periods.${value}`), icon: PERIOD_ICONS[value] })),
                       site && this.periodOf(site),
                       (period) => this.pick(period),
@@ -665,7 +663,9 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
     private empty(text?: string): TemplateResult {
         return html`<div class="chart" style="flex-basis: ${this.chartBasis()}px">
             <div class="frame">
-                <div class="look-plot bars">${text ? html`<span class="empty">${text}</span>` : nothing}</div>
+                <div class="look-plot bars">
+                    ${text ? nothingToShow("mdi:chart-line", text, { middle: true, beside: this.low }) : nothing}
+                </div>
             </div>
             <div class="axis"></div>
         </div>`;
@@ -727,7 +727,7 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
         const rateTop = rate.step * (steps - cost.below) || 1;
         const zero = at(0);
         const currency =
-            new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency })
+            numberFormat(this.language(), { style: "currency", currency: site.currency })
                 .formatToParts(0)
                 .find((piece) => piece.type === "currency")?.value ?? site.currency;
         // Zero goes without saying, the first number says the unit, and the consumption has no steps under zero.

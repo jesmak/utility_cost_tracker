@@ -5,10 +5,11 @@ import { property, state } from "lit/decorators.js";
 
 import { DOMAIN, ELEMENT_COLOR_NAMES, INCOME_COLOR_NAME } from "./const";
 import { colorPlace } from "./cost";
-import { Typing, helperOf, typedOnly } from "./editor-parts";
+import { Typing, dropdown, helperOf, typedOnly } from "./editor-parts";
 import type { Text } from "./editor-parts";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
+import { ICON_MODES, iconModeOf } from "./types";
 import type { Site, SiteCardConfig, SiteElement } from "./types";
 
 export type FormData = Record<string, unknown>;
@@ -19,11 +20,14 @@ interface SchemaEntry {
     label?: string;
 }
 
-/** The layout, the title and the icon, which every editor starts with after its layout, and the site. */
-export function siteFields(): FormData[] {
+/** The title and the icon, which every editor starts with after its layout, and the site. `colored` is of an icon with a state. */
+export function siteFields(config: SiteCardConfig, text: Text, colored = false): FormData[] {
+    const custom = iconModeOf(config) === "custom";
     return [
         { name: "title", selector: { text: {} } },
-        { name: "icon", selector: { icon: {} } },
+        dropdown("icon_mode", ICON_MODES, text),
+        ...(custom ? [{ name: "icon", selector: { icon: {} } }] : []),
+        ...(colored && (!custom || config.icon?.trim()) ? [{ name: "icon_color", selector: { boolean: {} } }] : []),
         { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } },
     ];
 }
@@ -68,6 +72,10 @@ export function tidy(config: FormData, defaults: FormData): void {
         ([, color]) => color && color !== "default",
     );
     config.colors = colors.length ? Object.fromEntries(colors) : undefined;
+    // The utility's icon needs no icon, and one kept in the YAML would turn the mode back.
+    if (config.icon_mode === "auto") {
+        delete config.icon;
+    }
     for (const [key, value] of Object.entries(config)) {
         const empty = value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
         if (empty || defaults[key] === value) {

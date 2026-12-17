@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HomeAssistant } from "../src/hass";
+import { costHeight } from "../src/size";
 import "../src/utility-cost-card";
 import type { UtilityCostCard } from "../src/utility-cost-card";
 
@@ -123,7 +124,7 @@ describe("the card", () => {
         expect(text(element, ".total")).toBe("€115.46");
         expect(text(element, ".facts")).toBe("500.0 kWh · avg. 19.83 c/kWh · incl. fixed fees €16.32");
         expect(text(element, ".now")).toBe("now 17.00 c/kWh");
-        expect(all(element, ".segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
+        expect(all(element, ".look-segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
         expect(rows(element, ".element")).toEqual(["Energy €77.81", "Transfer €37.65"]);
         expect(all(element, ".item")).toHaveLength(5);
         expect(rows(element, ".sum")).toEqual(["Total €115.46", "of which tax €23.46"]);
@@ -148,7 +149,7 @@ describe("the card", () => {
     it("changes the period from the switch, and a fee is left out of a day", async () => {
         const asked: Asked[] = [];
         const element = await card({ tax: "none", show_chart: false, show_estimate: false }, hass(asked));
-        all(element, ".segment")[0].click();
+        all(element, ".look-segment")[0].click();
         await settled(element);
         expect(text(element, ".total")).toBe("€3.00");
         expect(text(element, ".period")).toContain("Today");
@@ -320,16 +321,20 @@ describe("the card", () => {
         expect(rows(element, ".estimate .row")[0]).toBe("The month before €0.00 ± 0 %");
     });
 
-    it("has an icon for an electricity production site, unless it is given one", async () => {
+    it("has the utility's icon, the user's own, or none", async () => {
         const icon = async (config: Record<string, unknown>) => {
             const element = await card(
                 config,
                 hass([], () => ({ ...site(), utility: "electricity_production" })),
             );
-            return (element.shadowRoot!.querySelector(".look-disc ha-icon") as unknown as { icon?: string }).icon;
+            return (element.shadowRoot!.querySelector(".look-disc ha-icon") as unknown as { icon?: string } | null)?.icon;
         };
-        expect(await icon({})).toBe("mdi:solar-power");
-        expect(await icon({ icon: "mdi:home" })).toBe("mdi:home");
+        for (const layout of ["full", "compact", "line"]) {
+            expect(await icon({ layout })).toBe("mdi:solar-power");
+            expect(await icon({ layout, icon: "mdi:home" })).toBe("mdi:home");
+            expect(await icon({ layout, icon_mode: "auto", icon: "mdi:home" })).toBe("mdi:solar-power");
+            expect(await icon({ layout, icon_mode: "custom" })).toBeUndefined();
+        }
     });
 
     it("leaves out a day the history began in the middle of only when told to, and not while it is all there is", async () => {
@@ -506,7 +511,7 @@ describe("the card", () => {
             ["23", at("0.7500", "23")],
             ["30", at("0.9833", "30")],
         ]);
-        all(element, ".segment")[0].click();
+        all(element, ".look-segment")[0].click();
         await settled(element);
         const day = all(element, ".axis span").map((label) => [label.textContent?.trim(), label.getAttribute("style")]);
         expect(day).toEqual([
@@ -532,7 +537,7 @@ describe("the card", () => {
 
         all(element, "button.column")[0].click();
         await settled(element);
-        expect(all(element, ".segment.on")[0].textContent).toContain("Day");
+        expect(all(element, ".look-segment.on")[0].textContent).toContain("Day");
         expect(all(element, ".column")).toHaveLength(24);
         // A day's hours open nothing, as the site doesn't follow hours.
         expect(all(element, "button.column")).toHaveLength(0);
@@ -550,7 +555,7 @@ describe("the card", () => {
         await press(0);
         expect(text(element, ".tip b")).toBe("Sun, 11/1");
         expect(text(element, ".tip em")).toBe("Press again to open");
-        expect(text(element, ".segment.on")).toBe("Month");
+        expect(text(element, ".look-segment.on")).toBe("Month");
         // Another bar moves the popup, and a touch elsewhere closes it.
         await press(1);
         expect(text(element, ".tip b")).toBe("Mon, 11/2");
@@ -565,7 +570,7 @@ describe("the card", () => {
         expect(all(element, ".tip")).toHaveLength(0);
         await press(1);
         await press(1);
-        expect(text(element, ".segment.on")).toBe("Day");
+        expect(text(element, ".look-segment.on")).toBe("Day");
         expect(text(element, ".period")).toContain("Mon, 11/2/2026");
     });
 
@@ -639,18 +644,61 @@ describe("the card", () => {
         expect(await label({ cost_soft_max: 10 })).toMatch(/ €0\.010$/);
     });
 
-    it("asks for a site when it has none, and says when the site is gone", async () => {
+    it("says what keeps it from showing its site, under only the header its settings give", async () => {
         const asked: Asked[] = [];
+        const failing = (code: string) =>
+            hass([], () => {
+                throw { code };
+            });
+        const told = (element: UtilityCostCard) => [
+            (element.shadowRoot!.querySelector(".look-message ha-icon") as HTMLElement).getAttribute("icon"),
+            text(element, ".look-message"),
+        ];
         const empty = await card({ site: undefined }, hass(asked));
-        expect(text(empty, ".message")).toBe("Choose a site in the card's settings");
+        expect(told(empty)).toEqual(["mdi:cog-outline", "Select a site in the card's settings"]);
         expect(asked).toEqual([]);
-        const gone = await card(
+        const gone = await card({}, failing("not_found"));
+        expect(told(gone)).toEqual(["mdi:help-circle-outline", "Site not found"]);
+        const waiting = await card({}, failing("not_loaded"));
+        expect(told(waiting)).toEqual(["mdi:cloud-off-outline", "The site's costs are not available right now"]);
+        for (const element of [empty, gone, waiting]) {
+            expect(all(element, "ha-card > *")).toHaveLength(1);
+        }
+        const headed = await card({ title: "Electricity", icon: "mdi:home" }, failing("not_found"));
+        expect(all(headed, "ha-card > *").map((part) => part.classList[0])).toEqual(["look-header", "look-message"]);
+        expect(text(headed, ".look-header")).toBe("Electricity");
+        expect(all(headed, ".look-disc")).toHaveLength(1);
+        expect(all(headed, ".look-beside")).toHaveLength(0);
+        // Two rows have no room for the icon over the text under a header.
+        const low = { layout: "compact", show_chart: false };
+        expect(all(await card({ ...low, title: "Electricity" }, failing("not_found")), ".look-beside")).toHaveLength(1);
+        expect(all(await card(low, failing("not_found")), ".look-beside")).toHaveLength(0);
+        const line = await card({ layout: "line", title: "Electricity" }, failing("not_found"));
+        expect(text(line, "ha-card")).toBe("Site not found");
+        expect(all(line, ".look-line .look-beside")).toHaveLength(1);
+        expect(all(line, ".look-line[role]")).toHaveLength(0);
+    });
+
+    it("keeps what it has read over a failure that passes", async () => {
+        let code: string | undefined;
+        const element = await card(
             {},
             hass([], () => {
-                throw { code: "not_found" };
+                if (code) throw { code };
+                return site();
             }),
         );
-        expect(text(gone, ".message")).toBe("The site wasn't found. It may have been removed, or it isn't loaded.");
+        const again = async (next: string) => {
+            code = next;
+            element.remove();
+            document.body.append(element);
+            await settled(element);
+        };
+        await again("not_loaded");
+        expect(all(element, ".look-message")).toHaveLength(0);
+        expect(text(element, ".total")).toBe("€115.46");
+        await again("not_found");
+        expect(text(element, ".look-message")).toBe("Site not found");
     });
 
     it("refuses settings it can't use", () => {
@@ -667,6 +715,7 @@ describe("the card", () => {
             { cost_soft_max: 0 },
             { cost_soft_max: Infinity },
             { consumption_soft_max: "1" },
+            { icon_mode: "none" },
         ]) {
             expect(() => element.setConfig({ type: "custom:utility-cost-card", ...config } as never)).toThrow();
         }
@@ -691,7 +740,7 @@ describe("the card", () => {
         const element = await card({ show_bill: false });
         const month = height(element);
         expect(height(unread)).toBe(month);
-        all(element, ".segment")[0].click();
+        all(element, ".look-segment")[0].click();
         await settled(element);
         expect(height(element)).toBe(month);
         // On a sections view's whole rows.
@@ -700,21 +749,26 @@ describe("the card", () => {
 
     it("takes a whole section, or half of one when compact without its chart", async () => {
         const whole = (await card()).getGridOptions();
-        expect(whole).toMatchObject({ columns: 12, min_columns: 12 });
+        expect(whole).toMatchObject({ columns: 12, min_columns: 12, max_columns: 12 });
         // Without rows of its own the cell fits the card.
         expect(whole).not.toHaveProperty("rows");
         const small = (await card({ layout: "compact", show_chart: false })).getGridOptions();
         expect(small.min_columns).toBe(6);
         expect(small.min_rows as number).toBeLessThan(whole.min_rows as number);
         expect((await card({ layout: "compact" })).getGridOptions().min_columns).toBe(12);
-        expect((await card({ layout: "line" })).getGridOptions()).toMatchObject({ rows: 1, min_rows: 1, max_rows: 1 });
+        expect((await card({ layout: "line" })).getGridOptions()).toMatchObject({
+            rows: 1,
+            min_rows: 1,
+            max_rows: 1,
+            max_columns: 12,
+        });
     });
 
     it("has the total and the estimate in two lines when compact, and no controls", async () => {
         const element = await card({ layout: "compact" }, monthBefore());
         expect(text(element, ".look-header .total")).toBe("€115.46");
         expect(text(element, ".look-sub")).toMatch(/^November 2026 · 500\.0 kWh · estimate €[\d.]+$/);
-        expect(all(element, ".segment, .arrow, .estimate, .bill, button.column")).toHaveLength(0);
+        expect(all(element, ".look-segment, .arrow, .estimate, .bill, button.column")).toHaveLength(0);
         expect(all(element, ".column")).toHaveLength(30);
     });
 
@@ -728,13 +782,39 @@ describe("the card", () => {
         const inner = dialog.querySelector("utility-cost-card")!;
         await inner.updateComplete;
         expect(text(inner, ".total")).toBe("€3.77");
-        expect(all(inner, ".segment")).toHaveLength(2);
+        expect(all(inner, ".look-segment")).toHaveLength(2);
         expect(text(inner, ".look-title")).toBe("Electricity");
+        // The dialog's own card has a button that closes it, and the card off the page closes it too.
+        expect(all(element, "ha-card .close")).toHaveLength(0);
+        let closed = 0;
+        dialog.close = () => {
+            closed += 1;
+            dialog.removeAttribute("open");
+        };
+        all(inner, ".look-header .close")[0].click();
+        expect(closed).toBe(1);
+        dialog.setAttribute("open", "");
+        element.remove();
+        expect(closed).toBe(2);
     });
 
     it("shows the site's name as its title unless it has one, and none for a space", async () => {
         expect(text(await card({ title: "Electricity" }), ".look-title")).toBe("Electricity");
         expect(text(await card({ title: " " }), ".look-title")).toBe("");
+    });
+
+    it("divides the room left over between its own parts, whatever another card puts among them", async () => {
+        const config = { show_chart: false, show_bill: false, show_legend: false };
+        const element = await card(config);
+        const whole = all(element, "ha-card")[0];
+        const own = costHeight({ type: "", ...config }, false, false);
+        vi.spyOn(whole, "offsetWidth", "get").mockReturnValue(500);
+        vi.spyOn(whole, "offsetHeight", "get").mockReturnValue(own + 10);
+        whole.prepend(document.createElement("card-mod"));
+        element.requestUpdate();
+        await element.updateComplete;
+        // Four gaps between the header, the switch, the total, the estimate and the share bar.
+        expect(whole.style.getPropertyValue("--gap-grows")).toBe("2.5px");
     });
 
     it("opens the site's own sensors from the figures, and nothing for one that is disabled", async () => {
@@ -753,11 +833,19 @@ describe("the card", () => {
         } as unknown as HomeAssistant;
         const element = await card({}, from);
         const opened: string[] = [];
-        element.addEventListener("hass-action", (event) => opened.push((event as CustomEvent).detail.config.entity));
+        element.addEventListener("hass-more-info", (event) => opened.push((event as CustomEvent).detail.entityId));
         all(element, ".tap").forEach((figure) => figure.click());
         await settled(element);
         expect(opened).toEqual(["sensor.mine_site_total_month", "sensor.meter"]);
-        expect(all(await card({ tap_action: { action: "none" } }, from), ".tap")).toHaveLength(0);
+        all(element, ".tap")[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        expect(opened).toHaveLength(3);
+        // A sensor that comes with a changed registry is found, though the lookup is kept.
+        element.hass = {
+            ...from,
+            entities: { ...from.entities, "sensor.mine_site_price": entity("site_price", "mine") },
+        } as unknown as HomeAssistant;
+        await settled(element);
+        expect(all(element, ".tap")).toHaveLength(3);
     });
 });
 
@@ -794,20 +882,20 @@ function quarterly(slot = 15, kept = true): HomeAssistant {
 describe("an hour", () => {
     it("is offered only where prices change within it, and drawn by their slots", async () => {
         const element = await card({ period: "hour", show_estimate: false }, quarterly());
-        expect(all(element, ".segment").map((button) => button.textContent?.trim())).toEqual(["Hour", "Day", "Month"]);
+        expect(all(element, ".look-segment").map((button) => button.textContent?.trim())).toEqual(["Hour", "Day", "Month"]);
         expect(all(element, ".column")).toHaveLength(4);
         expect(all(element, "button.column")).toHaveLength(0);
         expect(element.shadowRoot!.querySelector(".usage-line polyline")!.getAttribute("points")!.split(" ")).toHaveLength(7);
         const hourly = await card({ period: "hour", show_estimate: false }, quarterly(60));
-        expect(all(hourly, ".segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
-        expect(text(hourly, ".segment.on")).toBe("Month");
+        expect(all(hourly, ".look-segment").map((button) => button.textContent?.trim())).toEqual(["Day", "Month"]);
+        expect(text(hourly, ".look-segment.on")).toBe("Month");
     });
 
     it("keeps its total and the chart's place when its parts are no longer kept", async () => {
         const element = await card({ period: "hour", show_estimate: false }, quarterly(15, false));
         all(element, ".arrow")[0].click();
         await settled(element);
-        expect(text(element, ".empty")).toBe("There is no finer history of this hour");
+        expect(text(element, ".look-message")).toBe("There is no finer history of this hour");
         expect(all(element, ".column")).toHaveLength(0);
     });
 });
@@ -941,6 +1029,21 @@ describe("the editor", () => {
         for (const name of ["shown", "show_estimate", "show_chart", "chart_rows", "layout"]) {
             expect(saved).not.toHaveProperty(name);
         }
+    });
+
+    it("offers the icon's picker only for an icon of one's own, and saves nothing of the utility's", async () => {
+        const named = async (config: Record<string, unknown>) =>
+            (await editor(config)).form.schema.map((entry) => entry.name).filter((name) => name.startsWith("icon"));
+        expect(await named({})).toEqual(["icon_mode"]);
+        expect(await named({ icon: "mdi:home" })).toEqual(["icon_mode", "icon"]);
+        expect(await named({ icon_mode: "custom" })).toEqual(["icon_mode", "icon"]);
+        const { form, changed } = await editor({ icon: "mdi:home" });
+        const data = (form as unknown as { data: Record<string, unknown> }).data;
+        expect(data.icon_mode).toBe("custom");
+        const back = changed({ ...data, icon_mode: "auto" });
+        expect(back).not.toHaveProperty("icon_mode");
+        expect(back).not.toHaveProperty("icon");
+        expect(changed({ ...data, icon_mode: "custom", icon: "" })).toMatchObject({ icon_mode: "custom" });
     });
 
     it("offers the line only what it shows, and leaves the rest of the settings as they are", async () => {

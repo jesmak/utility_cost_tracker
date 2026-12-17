@@ -626,6 +626,22 @@ var ELEMENT_COLORS = ELEMENT_COLOR_NAMES.map(
 var INCOME_COLOR_NAME = "success";
 var INCOME_COLOR = "var(--utility-cost-income-color, var(--success-color, #43a047))";
 
+// src/format.ts
+var numbers = /* @__PURE__ */ new Map();
+var dates = /* @__PURE__ */ new Map();
+function kept(made, language, options, make) {
+  const key = `${language}|${JSON.stringify(options)}`;
+  const format = made.get(key) ?? make();
+  made.set(key, format);
+  return format;
+}
+function numberFormat(language, options) {
+  return kept(numbers, language, options, () => new Intl.NumberFormat(language, options));
+}
+function dateFormat(language, options) {
+  return kept(dates, language, options, () => new Intl.DateTimeFormat(language, options));
+}
+
 // src/periods.ts
 var PERIODS = ["hour", "day", "week", "month", "year"];
 var PARTS = { day: "hour", week: "day", month: "day", year: "month" };
@@ -716,8 +732,8 @@ function hourOf(at, zone) {
   return wall(at, zone).hour;
 }
 function clock(at, language, zone) {
-  const twelve = new Intl.DateTimeFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
-  return new Intl.DateTimeFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
+  const twelve = dateFormat(language, { hour: "numeric" }).resolvedOptions().hour12;
+  return dateFormat(language, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", timeZone: zone }).format(at);
 }
 
 // src/cost.ts
@@ -789,11 +805,11 @@ function shown(site, ledger, period, options) {
       const amount = ledger.items[item.id] ?? { amount: 0, tax: 0 };
       beforeTax += amount.amount;
       tax += amount.tax;
-      const own = itemColor(site, item, options.picked, options.colors);
-      items.push({ item, value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0)), color: own });
+      const own2 = itemColor(site, item, options.picked, options.colors);
+      items.push({ item, value: sign * (amount.amount + (options.tax === "included" ? amount.tax : 0)), color: own2 });
       const part = amount.amount + (options.tax === "none" ? 0 : amount.tax);
-      if (own) {
-        picked.push({ name: item.name, value: Math.max(part, 0), color: own });
+      if (own2) {
+        picked.push({ name: item.name, value: Math.max(part, 0), color: own2 });
       } else {
         rest += part;
       }
@@ -1183,10 +1199,10 @@ async function loadView(hass, cache, site, entryId, period, offset, now, wants, 
 }
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -1200,18 +1216,6 @@ function layoutField(layouts, text) {
 }
 function listRowsField(held) {
   return held ? [] : [{ name: "list_rows", selector: { number: { min: 1, max: 20, step: 1, mode: "box" } } }];
-}
-function interactionsSection() {
-  return {
-    type: "expandable",
-    name: "interactions",
-    flatten: true,
-    schema: [
-      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
-      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
-      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
-    ]
-  };
 }
 function shownField(offered, label) {
   return {
@@ -1309,20 +1313,21 @@ var en_default = {
   common: {
     name: "Utility cost",
     description: "A site's costs from the Utility cost tracker integration",
-    invalid_configuration: "Invalid configuration.",
+    invalid_configuration: "Invalid configuration",
     invalid_period: "Invalid period. It must be hour, day, week, month or year.",
     invalid_tax: "Invalid tax. It must be included, separate or none.",
     invalid_lines: "Invalid lines. It must be all, picked or none.",
     invalid_soft_max: "Invalid soft max. consumption_soft_max and cost_soft_max must be positive numbers.",
-    no_site: "Choose a site in the card's settings",
-    not_found: "The site wasn't found. It may have been removed, or it isn't loaded.",
+    no_site: "Select a site in the card's settings",
+    not_found: "Site not found",
     unavailable: "The site's costs are not available right now",
     price_name: "Utility price",
     price_description: "A site's prices by the hour from the Utility cost tracker integration, with what is predicted of them",
     invalid_hours: "Invalid hours. hours_past and hours_future must be zero or positive numbers.",
     invalid_color_by: "Invalid color_by. It must be elements or thresholds.",
     invalid_thresholds: "Invalid thresholds. It must be a list, each with a value and a color.",
-    no_prices: "The site has no known prices right now",
+    no_prices: "The site's prices are not available right now",
+    no_price_sensor: "The selected site has no price sensor",
     invalid_scope: "Invalid scope. It must be all or changing.",
     invalid_prediction_days: "Invalid prediction_days. It must be a positive whole number.",
     invalid_price_soft_max: "Invalid price_soft_max. It must be a positive number.",
@@ -1368,6 +1373,7 @@ var en_default = {
     year: "The year before"
   },
   card: {
+    close: "Close",
     sold: "sold",
     sold_total: "Sold",
     costs: "costs {amount}",
@@ -1419,7 +1425,7 @@ var en_default = {
     longer: "Longer",
     hours: "{number} h",
     minutes: "{number} min",
-    no_prediction: "No prediction right now",
+    no_prediction: "The prediction is not available right now",
     previous_used: "Consumption then",
     previous_sold: "Sold then",
     previous_price: "Average price then"
@@ -1501,7 +1507,13 @@ var en_default = {
     layout_full: "Full",
     layout_compact: "Compact",
     layout_line: "Line",
-    icon: "Icon",
+    icon_mode: "Icon",
+    icon_mode_auto: "Automatic",
+    icon_mode_custom: "Custom",
+    icon: "Custom icon",
+    icon_helper: "Left empty, no icon is shown",
+    icon_color: "Colour the icon by state",
+    icon_color_helper: "The icon takes the colour of the threshold the current price reaches",
     shown: "Details shown",
     chart_rows: "Height of the chart, in rows",
     chart_rows_helper: "Rows mean the rows of a sections view",
@@ -1515,10 +1527,6 @@ var en_default = {
     show_dearest: "Most expensive time",
     stretch_minutes: "Length of the cheapest and most expensive time",
     stretch_minutes_helper: "The length shown first, when it can be changed in the card",
-    interactions: "Interactions",
-    tap_action: "Tap",
-    hold_action: "Hold",
-    double_tap_action: "Double tap",
     show_partial: "Incomplete periods at the chart's start",
     show_partial_helper: "When this is off, the card leaves out the incomplete periods that form when the integration is first taken into use"
   }
@@ -1529,20 +1537,21 @@ var fi_default = {
   common: {
     name: "K\xE4ytt\xF6kulut",
     description: "Kohteen kulut Utility cost tracker -integraatiosta",
-    invalid_configuration: "Virheellinen m\xE4\xE4ritys.",
+    invalid_configuration: "Virheellinen konfiguraatio",
     invalid_period: "Virheellinen period. Sen on oltava hour, day, week, month tai year.",
     invalid_tax: "Virheellinen tax. Sen on oltava included, separate tai none.",
     invalid_lines: "Virheellinen lines. Sen on oltava all, picked tai none.",
     invalid_soft_max: "Virheellinen asteikon v\xE4himm\xE4iskorkeus. Arvojen consumption_soft_max ja cost_soft_max on oltava positiivisia lukuja.",
     no_site: "Valitse kohde kortin asetuksista",
-    not_found: "Kohdetta ei l\xF6ytynyt. Se on ehk\xE4 poistettu, tai sit\xE4 ei ole ladattu.",
+    not_found: "Kohdetta ei l\xF6ydy",
     unavailable: "Kohteen kulut eiv\xE4t ole juuri nyt saatavilla",
     price_name: "K\xE4ytt\xF6hinnat",
     price_description: "Kohteen hinnat tunneittain Utility cost tracker -integraatiosta ja niiden ennuste",
     invalid_hours: "Virheelliset tunnit. Arvojen hours_past ja hours_future on oltava nolla tai positiivisia lukuja.",
     invalid_color_by: "Virheellinen color_by. Sen on oltava elements tai thresholds.",
     invalid_thresholds: "Virheellinen thresholds. Sen on oltava luettelo, jonka jokaisella rivill\xE4 on value ja color.",
-    no_prices: "Kohteen hinnat eiv\xE4t ole juuri nyt tiedossa",
+    no_prices: "Kohteen hinnat eiv\xE4t ole juuri nyt saatavilla",
+    no_price_sensor: "Valitulla kohteella ei ole hinta-anturia",
     invalid_scope: "Virheellinen scope. Sen on oltava all tai changing.",
     invalid_prediction_days: "Virheellinen prediction_days. Sen on oltava positiivinen kokonaisluku.",
     invalid_price_soft_max: "Virheellinen price_soft_max. Sen on oltava positiivinen luku.",
@@ -1588,6 +1597,7 @@ var fi_default = {
     year: "Edellinen vuosi"
   },
   card: {
+    close: "Sulje",
     sold: "myyty",
     sold_total: "Myyty",
     costs: "kulut {amount}",
@@ -1721,7 +1731,13 @@ var fi_default = {
     layout_full: "T\xE4ysi",
     layout_compact: "Tiivis",
     layout_line: "Rivi",
-    icon: "Kuvake",
+    icon_mode: "Kuvake",
+    icon_mode_auto: "Automaattinen",
+    icon_mode_custom: "Oma",
+    icon: "Oma kuvake",
+    icon_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 kuvaketta ei n\xE4ytet\xE4",
+    icon_color: "V\xE4rit\xE4 kuvake tilan mukaan",
+    icon_color_helper: "Kuvake saa sen hintarajan v\xE4rin, jonka nykyinen hinta saavuttaa",
     shown: "N\xE4ytett\xE4v\xE4t tiedot",
     chart_rows: "Kaavion korkeus rivein\xE4",
     chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
@@ -1735,10 +1751,6 @@ var fi_default = {
     show_dearest: "Kallein jakso",
     stretch_minutes: "Halvimman ja kalleimman jakson pituus",
     stretch_minutes_helper: "Ensin n\xE4ytett\xE4v\xE4 pituus, jos sit\xE4 voi vaihtaa kortissa",
-    interactions: "Toiminnot",
-    tap_action: "Napautus",
-    hold_action: "Pitk\xE4 painallus",
-    double_tap_action: "Kaksoisnapautus",
     show_partial: "Vajaat jaksot kaavion alussa",
     show_partial_helper: "Jos asetus on pois p\xE4\xE4lt\xE4, kortilla ei n\xE4ytet\xE4 vajaita jaksoja, joita muodostuu, kun integraatio otetaan ensimm\xE4isen kerran k\xE4ytt\xF6\xF6n"
   }
@@ -1778,11 +1790,58 @@ function browserLanguage() {
   return document.documentElement.lang || navigator.language || "en";
 }
 
+// src/types.ts
+var ICON_MODES = ["auto", "custom"];
+function iconModeOf(config) {
+  return config?.icon_mode ?? (config?.icon?.trim() ? "custom" : "auto");
+}
+var COST_LAYOUTS = ["full", "compact", "line"];
+var TAX_MODES = ["included", "separate", "none"];
+var POSITIVES = ["costs", "income"];
+var LINES = ["all", "picked", "none"];
+var PARTS_SHOWN = {
+  show_price: true,
+  show_periods: true,
+  show_earlier: true,
+  show_consumption: true,
+  show_estimate: true,
+  show_chart: true,
+  show_usage: true,
+  show_partial: true,
+  show_share: true,
+  show_bill: true,
+  show_legend: true
+};
+var LAYOUT_PARTS = {
+  full: [
+    "show_price",
+    "show_periods",
+    "show_earlier",
+    "show_consumption",
+    "show_estimate",
+    "show_share",
+    "show_chart",
+    "show_bill",
+    "show_legend"
+  ],
+  compact: ["show_consumption", "show_estimate", "show_share", "show_chart", "show_legend"],
+  line: ["show_consumption", "show_estimate"]
+};
+var SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"];
+function shows(config, part) {
+  const offered = LAYOUT_PARTS[config?.layout ?? "full"];
+  const placed = part === "show_usage" || part === "show_partial" ? offered.includes("show_chart") : offered.includes(part);
+  return placed && (config?.[part] ?? PARTS_SHOWN[part]);
+}
+
 // src/site-editor.ts
-function siteFields() {
+function siteFields(config, text, colored = false) {
+  const custom = iconModeOf(config) === "custom";
   return [
     { name: "title", selector: { text: {} } },
-    { name: "icon", selector: { icon: {} } },
+    dropdown("icon_mode", ICON_MODES, text),
+    ...custom ? [{ name: "icon", selector: { icon: {} } }] : [],
+    ...colored && (!custom || config.icon?.trim()) ? [{ name: "icon_color", selector: { boolean: {} } }] : [],
     { name: "site", required: true, selector: { config_entry: { integration: DOMAIN } } }
   ];
 }
@@ -1818,6 +1877,9 @@ function tidy(config, defaults) {
     ([, color]) => color && color !== "default"
   );
   config.colors = colors.length ? Object.fromEntries(colors) : void 0;
+  if (config.icon_mode === "auto") {
+    delete config.icon;
+  }
   for (const [key, value] of Object.entries(config)) {
     const empty = value === void 0 || value === null || value === "" || Array.isArray(value) && !value.length;
     if (empty || defaults[key] === value) {
@@ -1939,46 +2001,6 @@ function showsPart(config, part) {
   return config?.[part] ?? part !== "show_median";
 }
 
-// src/types.ts
-var COST_LAYOUTS = ["full", "compact", "line"];
-var TAX_MODES = ["included", "separate", "none"];
-var POSITIVES = ["costs", "income"];
-var LINES = ["all", "picked", "none"];
-var PARTS_SHOWN = {
-  show_price: true,
-  show_periods: true,
-  show_earlier: true,
-  show_consumption: true,
-  show_estimate: true,
-  show_chart: true,
-  show_usage: true,
-  show_partial: true,
-  show_share: true,
-  show_bill: true,
-  show_legend: true
-};
-var LAYOUT_PARTS = {
-  full: [
-    "show_price",
-    "show_periods",
-    "show_earlier",
-    "show_consumption",
-    "show_estimate",
-    "show_share",
-    "show_chart",
-    "show_bill",
-    "show_legend"
-  ],
-  compact: ["show_consumption", "show_estimate", "show_share", "show_chart", "show_legend"],
-  line: ["show_consumption", "show_estimate"]
-};
-var SOFT_MAXES = ["consumption_soft_max", "cost_soft_max"];
-function shows(config, part) {
-  const offered = LAYOUT_PARTS[config?.layout ?? "full"];
-  const placed = part === "show_usage" || part === "show_partial" ? offered.includes("show_chart") : offered.includes(part);
-  return placed && (config?.[part] ?? PARTS_SHOWN[part]);
-}
-
 // src/size.ts
 var ROW_STEP_PX = 64;
 var ROW_GAP_PX2 = 8;
@@ -2071,7 +2093,7 @@ function validChartRows(rows, options) {
 }
 
 // src/editor.ts
-var DEFAULTS = { ...PARTS_SHOWN, layout: "full", tax: "included", lines: "all" };
+var DEFAULTS = { ...PARTS_SHOWN, layout: "full", icon_mode: "auto", tax: "included", lines: "all" };
 var UtilityCostCardEditor = class extends SiteEditor {
   constructor() {
     super(...arguments);
@@ -2084,6 +2106,7 @@ var UtilityCostCardEditor = class extends SiteEditor {
       positive: this.site ? defaultPositive(this.site) : "costs",
       chart_rows: defaultCostRows(config),
       ...config,
+      icon_mode: iconModeOf(config),
       shown: LAYOUT_PARTS[config.layout ?? "full"].filter((part) => shows(config, part))
     };
   }
@@ -2097,7 +2120,7 @@ var UtilityCostCardEditor = class extends SiteEditor {
     const list = bill || shows(config, "show_legend") && shows(config, "show_share") && !chart;
     return [
       layoutField(COST_LAYOUTS, text),
-      ...siteFields(),
+      ...siteFields(config, text),
       {
         name: "period",
         selector: { select: { mode: "dropdown", options: followed.map((value) => ({ value, label: text(`periods.${value}`) })) } }
@@ -2141,8 +2164,7 @@ var UtilityCostCardEditor = class extends SiteEditor {
         },
         colorFields(site, site.elements, text)
       ] : [],
-      ...list ? listRowsField(heightStyle(config, "grid") !== "") : [],
-      interactionsSection()
+      ...list ? listRowsField(heightStyle(config, "grid") !== "") : []
     ];
   }
   configFrom(config) {
@@ -2237,10 +2259,10 @@ function markFade(part) {
 }
 var onScroll = (event) => markFade(event.currentTarget);
 var ScrollFade = class {
-  constructor(host, parts, indicator) {
+  constructor(host, parts, hidesBar = () => false) {
     this.host = host;
     this.parts = parts;
-    this.indicator = indicator;
+    this.hidesBar = hidesBar;
     /** Each followed part with the children whose size it watches. */
     this.followed = /* @__PURE__ */ new Map();
     this.resized = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver((entries) => {
@@ -2269,8 +2291,8 @@ var ScrollFade = class {
     }
   }
   follow() {
-    const indicator = this.indicator();
-    const now = new Set(indicator === "scrollbar" ? [] : this.parts());
+    const hidesBar = this.hidesBar();
+    const now = new Set(this.parts());
     for (const part of [...this.followed.keys()]) {
       if (!now.has(part)) {
         this.forget(part);
@@ -2282,7 +2304,7 @@ var ScrollFade = class {
         this.resized?.observe(part);
       }
       part.classList.add("fades");
-      part.classList.toggle("scroll-hidden", indicator === "fade");
+      part.classList.toggle("scroll-hidden", hidesBar);
       const before = this.followed.get(part) ?? [];
       const children = [...part.children];
       before.filter((child) => !children.includes(child)).forEach((child) => this.resized?.unobserve(child));
@@ -2297,250 +2319,6 @@ var ScrollFade = class {
     part.removeEventListener("scroll", onScroll);
     this.resized?.unobserve(part);
     part.classList.remove("fades", "fade-top", "fade-bottom", "scroll-hidden");
-  }
-};
-
-// src/plot.ts
-var NUMBER_HEIGHT = 15;
-var NUMBER_GAP = 3;
-var LEGEND_PADDING = 5;
-var LEGEND_SHARE = 0.3;
-var PLOT_SIDE = 4;
-var INSET = PLOT_SIDE + 1;
-function alongBars(event) {
-  const plot = event.currentTarget.getBoundingClientRect();
-  return Math.min(Math.max((event.clientX - plot.left - INSET) / (plot.width - 2 * INSET), 0), 1 - 1e-6);
-}
-var LABEL_SHARE = 0.013;
-var labelFits = (share, label) => Math.min(share, 1 - share) >= label.length * LABEL_SHARE;
-var numbersRoom = (numbers, unit) => numbers.map((number) => `${number} ${unit}`).join("\n");
-function drawnScale(card) {
-  const own = parseFloat(getComputedStyle(card).width) || card.offsetWidth;
-  return card.getBoundingClientRect().width / own || 1;
-}
-function fitLegend(legend, plot, scale2) {
-  if (!legend || !plot?.clientHeight) {
-    return { share: 0, covers: 0 };
-  }
-  const room = (plot.querySelector("[data-room]")?.offsetWidth ?? 0) + 2 * NUMBER_GAP;
-  legend.style.width = "";
-  const entries = [...legend.children].map((entry) => entry.getBoundingClientRect());
-  const width = Math.max(...entries.map((entry) => entry.right)) - Math.min(...entries.map((entry) => entry.left));
-  legend.style.width = `${Math.ceil(width / scale2 + 2 * LEGEND_PADDING)}px`;
-  const part = (height) => Math.min(Math.round(height / plot.clientHeight * 100) / 100, 1);
-  return {
-    share: part(legend.offsetHeight + 2 * NUMBER_GAP),
-    covers: legend.offsetLeft < room ? part(legend.offsetHeight) : 0
-  };
-}
-var plotStyles = i`
-    .chart {
-        display: flex;
-        flex-direction: column;
-        min-height: 0;
-    }
-    /* The popup is beside the plot, which clips what it holds. */
-    .frame {
-        position: relative;
-        flex: 1 1 0;
-        min-height: 0;
-        display: flex;
-    }
-    .frame > .look-plot {
-        flex: 1 1 0;
-        min-width: 0;
-    }
-    /* Each number is under its line, over the bars. */
-    .numbers {
-        position: absolute;
-        inset: 0;
-        container-type: size;
-        pointer-events: none;
-    }
-    .numbers [data-room]::before {
-        content: attr(data-room);
-        white-space: pre;
-    }
-    .numbers [data-room] {
-        visibility: hidden;
-        font-style: normal;
-    }
-    .numbers .look-plate {
-        left: ${NUMBER_GAP}px;
-        margin-top: ${NUMBER_GAP}px;
-        font-variant-numeric: tabular-nums;
-    }
-    .numbers.rate .look-plate {
-        left: auto;
-        right: ${NUMBER_GAP}px;
-    }
-    /* A low chart has room for the first number only. */
-    @container (max-height: 72px) {
-        .numbers span + span {
-            display: none;
-        }
-    }
-    .look-plate.look-legend {
-        top: ${NUMBER_GAP}px;
-        right: ${NUMBER_GAP}px;
-        box-sizing: border-box;
-        max-width: calc(100% - ${2 * NUMBER_GAP}px);
-        max-height: calc(100% - ${2 * NUMBER_GAP}px);
-        overflow: hidden;
-        flex-wrap: wrap;
-        gap: 0 10px;
-    }
-    .look-legend > span {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-        max-width: 100%;
-        white-space: nowrap;
-    }
-    .dot {
-        display: inline-block;
-        flex: none;
-        width: 8px;
-        height: 8px;
-        border-radius: 2px;
-        margin-inline-end: 5px;
-    }
-    /* As wide as the bars, so its labels are under them. */
-    .axis {
-        flex: none;
-        position: relative;
-        margin: 0 ${INSET}px;
-        height: 18px;
-        box-sizing: border-box;
-        padding-top: 4px;
-        font-size: 10.5px;
-        line-height: 14px;
-        font-variant-numeric: tabular-nums;
-        color: var(--secondary-text-color);
-    }
-    .axis span {
-        position: absolute;
-        transform: translateX(-50%);
-        white-space: nowrap;
-    }
-    .tip {
-        display: flex;
-        flex-direction: column;
-        min-width: 120px;
-        max-width: 70%;
-    }
-    .tip > span {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        color: var(--secondary-text-color);
-    }
-    /* A name too long for the popup wraps under itself, and its amount stays on the right. */
-    .tip > span > :first-child {
-        display: flex;
-        min-width: 0;
-        white-space: normal;
-    }
-    .tip > span > :last-child {
-        flex: none;
-    }
-    .tip .dot {
-        margin-top: 3.5px;
-    }
-    .tip .rule {
-        margin-top: 2px;
-        padding-top: 3px;
-        border-top: 1px solid var(--divider-color);
-    }
-    .tip em {
-        font-style: normal;
-        color: var(--primary-color);
-    }
-`;
-
-// src/scale.ts
-function niceUp(value) {
-  if (!(value > 0)) {
-    return 0;
-  }
-  const power = 10 ** Math.floor(Math.log10(value));
-  const lead = value / power;
-  return (lead <= 1.000001 ? 1 : lead <= 2.000001 ? 2 : lead <= 2.500001 ? 2.5 : lead <= 5.000001 ? 5 : 10) * power;
-}
-function decimals(step) {
-  if (!(step > 0)) {
-    return 0;
-  }
-  const power = Math.floor(Math.log10(step));
-  const half = Math.abs(step / 10 ** power - 2.5) < 1e-3 ? 1 : 0;
-  return Math.min(Math.max(-power + half, 0), 6);
-}
-function scale(value) {
-  const step = niceUp(value / 3);
-  return { step, steps: step ? Math.max(Math.ceil(value / step - 1e-9), 2) : 2 };
-}
-function twoSided(top, bottom) {
-  if (!(bottom > 0)) {
-    return { ...scale(top), below: 0 };
-  }
-  const step = niceUp((top + bottom) / 3);
-  const above = top > 0 ? Math.ceil(top / step - 1e-9) : 0;
-  const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
-  return { step, steps: Math.max(above + below, 2), below };
-}
-
-// src/actions.ts
-var HOLD_MS = 500;
-var DOUBLE_TAP_MS = 250;
-function hasAction(action) {
-  return action !== void 0 && action.action !== "none";
-}
-function isTappable(config) {
-  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
-}
-var GestureDetector = class {
-  constructor(config, fire) {
-    this.config = config;
-    this.fire = fire;
-    this.held = false;
-  }
-  pointerDown(event) {
-    this.held = false;
-    clearTimeout(this.holdTimer);
-    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
-      this.holdTimer = setTimeout(() => {
-        this.held = true;
-        this.fire("hold");
-      }, HOLD_MS);
-    }
-  }
-  pointerUp() {
-    clearTimeout(this.holdTimer);
-  }
-  click() {
-    if (this.held) {
-      this.held = false;
-      return;
-    }
-    if (!hasAction(this.config()?.double_tap_action)) {
-      this.fire("tap");
-      return;
-    }
-    if (this.tapTimer !== void 0) {
-      clearTimeout(this.tapTimer);
-      this.tapTimer = void 0;
-      this.fire("double_tap");
-      return;
-    }
-    this.tapTimer = setTimeout(() => {
-      this.tapTimer = void 0;
-      this.fire("tap");
-    }, DOUBLE_TAP_MS);
-  }
-  dispose() {
-    clearTimeout(this.holdTimer);
-    clearTimeout(this.tapTimer);
-    this.tapTimer = void 0;
   }
 };
 
@@ -2606,7 +2384,7 @@ var lookScroll = /* @__PURE__ */ (() => i`
         overflow-y: auto;
         scrollbar-gutter: stable;
         scrollbar-color: auto;
-        --look-before-bar: max(6px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
+        --look-before-bar: max(4px, (var(--look-pad, 16px) - var(--look-bar, 0px)) / 2);
         margin-inline-end: calc(-1 * (var(--look-before-bar) + var(--look-bar, 0px)));
         padding-inline-end: var(--look-before-bar);
     }
@@ -2638,6 +2416,120 @@ var lookScroll = /* @__PURE__ */ (() => i`
 `)();
 function markBar(host, scroller) {
   host.style.setProperty("--look-bar", `${scroller ? scroller.offsetWidth - scroller.clientWidth : 0}px`);
+}
+var lookSegments = /* @__PURE__ */ (() => i`
+    .look-segments {
+        flex: none;
+        display: flex;
+        box-sizing: border-box;
+        height: 28px;
+        border: 1px solid var(--divider-color);
+        border-radius: 14px;
+        overflow: hidden;
+    }
+
+    .look-segment {
+        flex: 1 1 0;
+        min-width: 0;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        padding: 0 4px;
+        border: 0;
+        background: none;
+        font: inherit;
+        font-size: 12px;
+        line-height: 16px;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-segment ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-segment-count {
+        flex: none;
+        font-weight: 600;
+        color: var(--primary-text-color);
+    }
+
+    .look-segment.on,
+    .look-segment.on .look-segment-count {
+        color: var(--primary-color);
+    }
+
+    .look-segment.on {
+        font-weight: 500;
+        background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+    }
+
+    .look-segment .look-segment-count.look-warns {
+        color: var(--warning-color, #ffa600);
+    }
+
+    .look-segments.look-names ha-icon {
+        display: none;
+    }
+
+    /* Out of the way but laid out, so it can still be measured. */
+    .look-segments.look-icons .look-segment-name {
+        position: absolute;
+        visibility: hidden;
+    }
+
+    .look-segment:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+        border-radius: 14px;
+    }
+
+    @media (hover: hover) {
+        .look-segment:not(.on):hover {
+            color: var(--primary-text-color);
+        }
+    }
+`)();
+function segments(choices, chosen, pick) {
+  return b2`<div class="look-segments" role="group">
+        ${choices.map(
+    ({ value, name, icon, count, warns }) => b2`<button
+                    type="button"
+                    class="look-segment ${value === chosen ? "on" : ""}"
+                    aria-pressed=${value === chosen ? "true" : "false"}
+                    aria-label=${count === void 0 ? name : `${name} ${count}`}
+                    @click=${() => pick(value)}
+                >
+                    <ha-icon icon=${icon}></ha-icon>
+                    <span class="look-segment-name">${name}</span>
+                    ${count === void 0 ? A : b2`<b class="look-segment-count ${warns ? "look-warns" : ""}">${count}</b>`}
+                </button>`
+  )}
+    </div>`;
+}
+var SEGMENT = { gap: 4, icon: 20, padding: 12, bold: 1.04 };
+function fitSegments(root) {
+  for (const control of root.querySelectorAll(".look-segments")) {
+    const all = [...control.querySelectorAll(".look-segment")];
+    if (!all.length || !control.clientWidth) continue;
+    const name = (segment) => segment.querySelector(".look-segment-name");
+    const widest = Math.max(
+      ...all.map((segment) => {
+        const count = segment.querySelector(".look-segment-count");
+        return name(segment).scrollWidth * SEGMENT.bold + (count ? count.offsetWidth + SEGMENT.gap : 0);
+      })
+    );
+    const room = control.clientWidth / all.length - SEGMENT.padding;
+    const icons = widest > room;
+    control.classList.toggle("look-icons", icons);
+    control.classList.toggle("look-names", !icons && widest + SEGMENT.icon > room);
+    for (const segment of all) segment.title = icons ? name(segment).textContent : "";
+  }
 }
 var lookLine = /* @__PURE__ */ (() => i`
     .look-line {
@@ -2860,6 +2752,208 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
+function nothingToShow(icon, text, { middle = false, beside = false } = {}) {
+  return message(`${middle ? "look-middle" : ""} ${middle && beside ? "look-beside" : ""}`.trim(), icon, text, []);
+}
 var DIALOG_MIN_PX = 320;
 var DIALOG_EDGE_PX = 8;
 var lookDialog = /* @__PURE__ */ (() => i`
@@ -2869,6 +2963,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
         margin: 0;
         box-sizing: border-box;
         flex-direction: column;
+        /* The browser's own limit leaves a dialog narrower than its card in a narrow window. */
+        max-width: none;
         max-height: min(70vh, 480px);
         border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
         border-radius: var(--ha-card-border-radius, 12px);
@@ -2891,6 +2987,31 @@ var lookDialog = /* @__PURE__ */ (() => i`
         background: rgba(0, 0, 0, 0.2);
     }
 
+    /* A dialog over a whole card dims that card alone. The backdrop stays, clear, as it takes the clicks beside it. */
+    .look-dims {
+        position: relative;
+    }
+
+    .look-dims dialog::backdrop {
+        background: none;
+    }
+
+    .look-dims:has(dialog:modal)::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        border-radius: inherit;
+        background: rgba(0, 0, 0, 0.6);
+        animation: look-dim-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    @keyframes look-dim-in {
+        from {
+            opacity: 0;
+        }
+    }
+
     @keyframes look-dialog-in {
         from {
             opacity: 0;
@@ -2899,7 +3020,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .look-dialog {
+        .look-dialog,
+        .look-dims:has(dialog:modal)::after {
             animation: none;
         }
     }
@@ -2914,10 +3036,212 @@ function placeDialog(dialog, line2) {
   dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
 }
 
+// src/plot.ts
+var NUMBER_HEIGHT = 15;
+var NUMBER_GAP = 3;
+var LEGEND_PADDING = 5;
+var LEGEND_SHARE = 0.3;
+var PLOT_SIDE = 4;
+var INSET = PLOT_SIDE + 1;
+function alongBars(event) {
+  const plot = event.currentTarget.getBoundingClientRect();
+  return Math.min(Math.max((event.clientX - plot.left - INSET) / (plot.width - 2 * INSET), 0), 1 - 1e-6);
+}
+var LABEL_SHARE = 0.013;
+var labelFits = (share, label) => Math.min(share, 1 - share) >= label.length * LABEL_SHARE;
+var numbersRoom = (numbers2, unit) => numbers2.map((number) => `${number} ${unit}`).join("\n");
+function drawnScale(card) {
+  const own2 = parseFloat(getComputedStyle(card).width) || card.offsetWidth;
+  return card.getBoundingClientRect().width / own2 || 1;
+}
+function fitLegend(legend, plot, scale2) {
+  if (!legend || !plot?.clientHeight) {
+    return { share: 0, covers: 0 };
+  }
+  const room = (plot.querySelector("[data-room]")?.offsetWidth ?? 0) + 2 * NUMBER_GAP;
+  legend.style.width = "";
+  const entries = [...legend.children].map((entry) => entry.getBoundingClientRect());
+  const width = Math.max(...entries.map((entry) => entry.right)) - Math.min(...entries.map((entry) => entry.left));
+  legend.style.width = `${Math.ceil(width / scale2 + 2 * LEGEND_PADDING)}px`;
+  const part = (height) => Math.min(Math.round(height / plot.clientHeight * 100) / 100, 1);
+  return {
+    share: part(legend.offsetHeight + 2 * NUMBER_GAP),
+    covers: legend.offsetLeft < room ? part(legend.offsetHeight) : 0
+  };
+}
+var plotStyles = i`
+    .chart {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+    /* The popup is beside the plot, which clips what it holds. */
+    .frame {
+        position: relative;
+        flex: 1 1 0;
+        min-height: 0;
+        display: flex;
+    }
+    .frame > .look-plot {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    /* Each number is under its line, over the bars. */
+    .numbers {
+        position: absolute;
+        inset: 0;
+        container-type: size;
+        pointer-events: none;
+    }
+    .numbers [data-room]::before {
+        content: attr(data-room);
+        white-space: pre;
+    }
+    .numbers [data-room] {
+        visibility: hidden;
+        font-style: normal;
+    }
+    .numbers .look-plate {
+        left: ${NUMBER_GAP}px;
+        margin-top: ${NUMBER_GAP}px;
+        font-variant-numeric: tabular-nums;
+    }
+    .numbers.rate .look-plate {
+        left: auto;
+        right: ${NUMBER_GAP}px;
+    }
+    /* A low chart has room for the first number only. */
+    @container (max-height: 72px) {
+        .numbers span + span {
+            display: none;
+        }
+    }
+    .look-plate.look-legend {
+        top: ${NUMBER_GAP}px;
+        right: ${NUMBER_GAP}px;
+        box-sizing: border-box;
+        max-width: calc(100% - ${2 * NUMBER_GAP}px);
+        max-height: calc(100% - ${2 * NUMBER_GAP}px);
+        overflow: hidden;
+        flex-wrap: wrap;
+        gap: 0 10px;
+    }
+    .look-legend > span {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        max-width: 100%;
+        white-space: nowrap;
+    }
+    .dot {
+        display: inline-block;
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        margin-inline-end: 5px;
+    }
+    /* As wide as the bars, so its labels are under them. */
+    .axis {
+        flex: none;
+        position: relative;
+        margin: 0 ${INSET}px;
+        height: 18px;
+        box-sizing: border-box;
+        padding-top: 4px;
+        font-size: 10.5px;
+        line-height: 14px;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
+    }
+    .axis span {
+        position: absolute;
+        transform: translateX(-50%);
+        white-space: nowrap;
+    }
+    .tip {
+        display: flex;
+        flex-direction: column;
+        min-width: 120px;
+        max-width: 70%;
+    }
+    .tip > span {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--secondary-text-color);
+    }
+    /* A name too long for the popup wraps under itself, and its amount stays on the right. */
+    .tip > span > :first-child {
+        display: flex;
+        min-width: 0;
+        white-space: normal;
+    }
+    .tip > span > :last-child {
+        flex: none;
+    }
+    .tip .dot {
+        margin-top: 3.5px;
+    }
+    .tip .rule {
+        margin-top: 2px;
+        padding-top: 3px;
+        border-top: 1px solid var(--divider-color);
+    }
+    .tip em {
+        font-style: normal;
+        color: var(--primary-color);
+    }
+`;
+
+// src/scale.ts
+function niceUp(value) {
+  if (!(value > 0)) {
+    return 0;
+  }
+  const power = 10 ** Math.floor(Math.log10(value));
+  const lead = value / power;
+  return (lead <= 1.000001 ? 1 : lead <= 2.000001 ? 2 : lead <= 2.500001 ? 2.5 : lead <= 5.000001 ? 5 : 10) * power;
+}
+function decimals(step) {
+  if (!(step > 0)) {
+    return 0;
+  }
+  const power = Math.floor(Math.log10(step));
+  const half = Math.abs(step / 10 ** power - 2.5) < 1e-3 ? 1 : 0;
+  return Math.min(Math.max(-power + half, 0), 6);
+}
+function scale(value) {
+  const step = niceUp(value / 3);
+  return { step, steps: step ? Math.max(Math.ceil(value / step - 1e-9), 2) : 2 };
+}
+function twoSided(top, bottom) {
+  if (!(bottom > 0)) {
+    return { ...scale(top), below: 0 };
+  }
+  const step = niceUp((top + bottom) / 3);
+  const above = top > 0 ? Math.ceil(top / step - 1e-9) : 0;
+  const below = Math.max(Math.ceil(bottom / step - 1e-9), 1);
+  return { step, steps: Math.max(above + below, 2), below };
+}
+
 // src/site-card.ts
 var NARROW_PX = 400;
-var SEGMENT = { icon: 20, padding: 12, bold: 1.04 };
+var MESSAGE_PX = 52;
+var PARTS2 = [".look-header", ".look-segments", ".amounts", ".estimate", ".share", ".chart", ".list", ".length", ".tiles"];
 var OWN_OPTIONS = ["layout", "rows", "height", "grid_options", "layout_options"];
+var own = /* @__PURE__ */ new WeakMap();
+function ownEntities(entities) {
+  if (!entities) {
+    return [];
+  }
+  let found = own.get(entities);
+  if (!found) {
+    found = Object.values(entities).filter((entity) => entity?.platform === DOMAIN);
+    own.set(entities, found);
+  }
+  return found;
+}
 async function firstSite(hass) {
   try {
     const entries = await hass?.callWS?.({ type: "config_entries/get", domain: DOMAIN });
@@ -2930,17 +3254,16 @@ var SiteCard = class extends i4 {
   constructor() {
     super(...arguments);
     this.narrow = false;
-    this.segmentsShow = "both";
+    this.low = false;
     this.lineFit = { rest: "words", label: true };
     this.headroom = 0;
     this.covered = 0;
     /** Counts the reads started, so an answer that a later read has overtaken is dropped. */
     this.reads = 0;
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
-    this.gestures = /* @__PURE__ */ new Map();
     this.touched = (event) => {
-      const own = (target) => target instanceof Element && target.matches(".frame") && this.renderRoot.contains(target);
-      if (!event.composedPath().some(own)) {
+      const own2 = (target) => target instanceof Element && target.matches(".frame") && this.renderRoot.contains(target);
+      if (!event.composedPath().some(own2)) {
         this.touchedElsewhere();
       }
     };
@@ -3001,10 +3324,7 @@ var SiteCard = class extends i4 {
     this.stopFollowing();
     this.resizes?.disconnect();
     this.observed = void 0;
-    for (const gestures of this.gestures.values()) {
-      gestures.dispose();
-    }
-    this.gestures.clear();
+    this.renderRoot.querySelector("dialog[open]")?.close();
   }
   /** Home Assistant hands over a new `hass` on every state change, none of which the card reads. */
   shouldUpdate(changed) {
@@ -3046,6 +3366,9 @@ var SiteCard = class extends i4 {
     if (!validChartRows(config.chart_rows, CHART_ROWS)) {
       this.fail("invalid_option", ["chart_rows"]);
     }
+    if (config.icon_mode != null && !ICON_MODES.includes(config.icon_mode)) {
+      this.fail("invalid_option", ["icon_mode"]);
+    }
   }
   isLine() {
     return this.config?.layout === "line";
@@ -3059,7 +3382,7 @@ var SiteCard = class extends i4 {
   }
   /** Left to itself the card has rows by what its site is made of, so it asks for none, which fits the cell to it. */
   getGridOptions() {
-    const columns = { columns: 12, min_columns: this.leastColumns() };
+    const columns = { columns: 12, min_columns: this.leastColumns(), max_columns: 12 };
     if (this.isLine()) {
       return { ...columns, rows: 1, min_rows: 1, max_rows: 1 };
     }
@@ -3073,65 +3396,90 @@ var SiteCard = class extends i4 {
   held() {
     return !this.isLine() && heightStyle(this.config ?? {}, this.layout) !== "";
   }
-  /** The card around its content, or around a message in its place, which leaves the height as it is. */
-  card(content, message) {
+  /** The card around its content, or around what keeps it from showing any, which leaves the height as it is. */
+  card(content, trouble) {
     const line2 = this.isLine();
     const height = line2 ? "height: 56px" : heightStyle(this.config ?? {}, this.layout) || `height: ${wholeRowsFor(this.ownHeight())}px`;
     return b2`<ha-card class="${this.narrow ? "narrow" : ""} ${line2 ? "line" : ""} ${this.held() ? "held" : ""}" style=${height}>
-            ${message ? b2`<div class="message">${this.text(`common.${message}`)}</div>` : content}
-        </ha-card>`;
+                ${trouble ? this.without(trouble) : content}
+            </ha-card>
+            ${line2 ? b2`<dialog
+                          class="look-dialog"
+                          aria-label=${this.heading() || A}
+                          @close=${this.dialogClosed}
+                          @click=${this.dialogClick}
+                      ></dialog>` : A}`;
   }
   // ---- Parts ----
   /** The site's name unless the card has a title of its own. One of spaces is none. */
   heading() {
     return (this.config?.title || this.site?.name || "").trim();
   }
-  icon() {
-    return this.config?.icon || (ICONS[this.site?.utility ?? ""] ?? ICONS.other);
+  /** The icon's disc, in the colour of what the card shows where it has one, or nothing without an icon. */
+  disc(color) {
+    const icon = iconModeOf(this.config) === "custom" ? this.config?.icon?.trim() : ICONS[this.site?.utility ?? ""] ?? ICONS.other;
+    return icon ? b2`<div class="look-disc" style=${color ? `--look-state: ${color}` : A}><ha-icon .icon=${icon}></ha-icon></div>` : A;
   }
-  head(aside) {
-    const title = this.heading();
+  head(aside, color) {
+    return this.header(this.heading(), this.disc(color), aside);
+  }
+  header(title, disc, aside = A) {
     return b2`<div class="look-header">
-            <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
-            <span class="look-title" title=${title || A}>${title}</span>${aside}
+            ${disc}<span class="look-title" title=${title || A}>${title}</span>${aside}${this.closeButton()}
         </div>`;
   }
-  /** The control that chooses what the whole card shows. Without options yet, its frame alone. */
-  segments(options, chosen, pick) {
-    return b2`<div class="segments ${this.segmentsShow}" role="group">
-            ${options.map(
-      ({ value, name, icon }) => b2`<button
-                        type="button"
-                        class="segment ${value === chosen ? "on" : ""}"
-                        aria-pressed=${value === chosen}
-                        aria-label=${name}
-                        title=${this.segmentsShow === "icons" ? name : A}
-                        @click=${() => pick(value)}
-                    >
-                        ${this.segmentsShow === "names" ? A : b2`<ha-icon .icon=${icon}></ha-icon>`}
-                        <span class="segment-name">${name}</span>
-                    </button>`
-    )}
-        </div>`;
+  /** Whether this is the whole card in a line's dialog, which then has the dialog's close button in its header. */
+  inDialog() {
+    return this.hasAttribute("in-dialog");
+  }
+  closeButton() {
+    return this.inDialog() ? b2`<button
+                  type="button"
+                  class="close"
+                  title=${this.text("card.close")}
+                  aria-label=${this.text("card.close")}
+                  @click=${() => this.closest("dialog")?.close()}
+              >
+                  <ha-icon icon="mdi:close"></ha-icon>
+              </button>` : A;
+  }
+  /** What keeps the card from showing its site. `unavailable` is the text of a failure that passes. */
+  trouble(unavailable) {
+    if (!this.config?.site) {
+      return { kind: "setup", text: "no_site" };
+    }
+    return this.failed && (this.failed === "not_found" ? { kind: "missing", text: "not_found" } : { kind: "unavailable", text: unavailable });
+  }
+  /** The trouble in the middle of the card, under what the configuration itself gives the header. */
+  without({ kind, text }) {
+    const said = (beside) => problem(kind, this.text(`common.${text}`), { beside });
+    if (this.isLine()) {
+      return b2`<div class="look-line look-line-inset">${said(true)}</div>`;
+    }
+    const config = this.config;
+    const title = (config.title ?? "").trim();
+    const disc = iconModeOf(config) === "custom" ? this.disc() : A;
+    const headed = Boolean(title) || disc !== A || this.inDialog();
+    const rows = gridRows(config) ?? rowsFor(this.ownHeight());
+    return b2`${headed ? this.header(title, disc) : A}${said(headed && rows < 3)}`;
   }
   // ---- The line and its dialog ----
   /** The card in one row, which opens the whole card in a dialog. */
-  line(main, rest) {
+  line(main, rest, color) {
     const title = this.heading();
     return b2`<div
-                class="look-line look-line-inset tap look-fit-${this.lineFit.rest}"
-                role="button"
-                tabindex="0"
-                aria-haspopup="dialog"
-                title=${title || A}
-                @click=${this.openDialog}
-                @keydown=${(event) => this.pressed(event, this.openDialog)}
-            >
-                <div class="look-disc"><ha-icon .icon=${this.icon()}></ha-icon></div>
-                <span class="look-line-main">${main}</span>
-                ${lineRest(rest, this.lineFit)}
-            </div>
-            <dialog class="look-dialog" aria-label=${title || A} @close=${this.dialogClosed} @click=${this.dialogClick}></dialog>`;
+            class="look-line look-line-inset tap look-fit-${this.lineFit.rest}"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            title=${title || A}
+            @click=${this.openDialog}
+            @keydown=${(event) => this.pressed(event, this.openDialog)}
+        >
+            ${this.disc(color)}
+            <span class="look-line-main">${main}</span>
+            ${lineRest(rest, this.lineFit)}
+        </div>`;
   }
   stopFollowing() {
     window.removeEventListener("resize", this.place);
@@ -3143,55 +3491,30 @@ var SiteCard = class extends i4 {
       act();
     }
   }
-  // ---- Tap, hold and double tap ----
+  // ---- The figures' sensors ----
   /** The site's own sensor with a translation key. None for one that is disabled, which the frontend doesn't list. */
   sensor(key) {
     const { entities, devices } = this.hass ?? {};
     const entry = this.config?.site;
-    return Object.values(entities ?? {}).find(
-      (entity) => entity?.platform === DOMAIN && entity.translation_key === key && devices?.[entity.device_id ?? ""]?.config_entries.includes(entry ?? "")
+    return ownEntities(entities).find(
+      (entity) => entity.translation_key === key && devices?.[entity.device_id ?? ""]?.config_entries.includes(entry ?? "")
     )?.entity_id;
   }
-  /** A figure that stands for a sensor, which takes the gestures, or the figure alone when there is nothing to open. */
+  /** A figure that stands for a sensor, which a press opens, or the figure alone when there is nothing to open. */
   tappable(entity, content, part = "", title) {
-    if (!entity || !isTappable(this.config ?? {})) {
+    if (!entity) {
       return b2`<span class=${part} title=${title ?? A}>${content}</span>`;
     }
-    const gestures = this.gesturesFor(entity);
+    const open = () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: entity }, bubbles: true, composed: true }));
     return b2`<span
             class="${part} tap"
             role="button"
             tabindex="0"
             title=${title ?? A}
-            @pointerdown=${(event) => gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => gestures.pointerUp()}
-            @click=${() => gestures.click()}
-            @keydown=${(event) => this.pressed(event, () => gestures.click())}
+            @click=${open}
+            @keydown=${(event) => this.pressed(event, open)}
             >${content}</span
         >`;
-  }
-  gesturesFor(entity) {
-    let detector = this.gestures.get(entity);
-    if (!detector) {
-      detector = new GestureDetector(
-        () => this.config,
-        (gesture) => this.act(entity, gesture)
-      );
-      this.gestures.set(entity, detector);
-    }
-    return detector;
-  }
-  act(entity, gesture) {
-    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-    this.dispatchEvent(
-      new CustomEvent("hass-action", {
-        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-        bubbles: true,
-        composed: true
-      })
-    );
   }
   // ---- Measuring ----
   /**
@@ -3203,8 +3526,8 @@ var SiteCard = class extends i4 {
     if (!card) {
       return;
     }
-    const parts = [...card.children].filter((part) => !part.classList.contains("look-sub"));
-    const charted = this.isLine() || card.querySelector(".chart") !== null;
+    const parts = card.querySelectorAll(`:scope > :is(${PARTS2.join(", ")})`);
+    const charted = this.isLine() || card.querySelector(".chart, .look-message") !== null;
     const { line: line2, gap } = spread(charted ? 0 : card.offsetHeight - content, count, parts.length - 1);
     card.style.setProperty("--gap-grows", `${gap}px`);
     if (line2) {
@@ -3221,11 +3544,10 @@ var SiteCard = class extends i4 {
       return;
     }
     this.narrow = card.offsetWidth < NARROW_PX;
-    const names = [...card.querySelectorAll(".segment-name")].map((name) => name.scrollWidth);
-    if (names.length) {
-      const room = card.querySelector(".segments").clientWidth / names.length - SEGMENT.padding;
-      const widest = Math.max(...names) * SEGMENT.bold;
-      this.segmentsShow = widest + SEGMENT.icon <= room ? "both" : widest <= room ? "names" : "icons";
+    fitSegments(card);
+    const told = card.querySelector(".look-plot > .look-message")?.parentElement;
+    if (told) {
+      this.low = told.clientHeight < MESSAGE_PX;
     }
     if (this.isLine() && card.querySelector(".look-line")) {
       const fit = measureLine(card, this.lineFit);
@@ -3240,7 +3562,7 @@ var SiteCard = class extends i4 {
   }
   // ---- Texts ----
   money(value, digits = 2) {
-    return new Intl.NumberFormat(this.language(), {
+    return numberFormat(this.language(), {
       style: "currency",
       currency: this.site.currency,
       minimumFractionDigits: digits,
@@ -3248,10 +3570,10 @@ var SiteCard = class extends i4 {
     }).format(value);
   }
   number(value, digits, most = digits) {
-    return new Intl.NumberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
+    return numberFormat(this.language(), { minimumFractionDigits: digits, maximumFractionDigits: most }).format(value);
   }
   format(at, options) {
-    return new Intl.DateTimeFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
+    return dateFormat(this.language(), { ...options, timeZone: this.zone() }).format(at);
   }
   /** Home Assistant's own zone, which the integration's periods and the recorder's days are counted in. */
   zone() {
@@ -3284,7 +3606,7 @@ __decorateClass([
 ], SiteCard.prototype, "narrow", 2);
 __decorateClass([
   r5()
-], SiteCard.prototype, "segmentsShow", 2);
+], SiteCard.prototype, "low", 2);
 __decorateClass([
   r5()
 ], SiteCard.prototype, "lineFit", 2);
@@ -3303,11 +3625,15 @@ var cardStyles = [
   lookPlot,
   lookTip,
   lookDialog,
+  lookSegments,
+  lookMessage,
   fadeStyles,
   plotStyles,
   i`
         :host {
             display: block;
+            /* For the card inside to fill the rows its cell is held to. */
+            height: 100%;
             --plot-grid: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
             --utility-ground: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
             --utility-track: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
@@ -3339,7 +3665,7 @@ var cardStyles = [
             flex: none;
         }
         /* The line under the title is a part of the header, so it takes the gap back. */
-        .look-header:has(.look-disc) + .look-sub {
+        .look-header + .look-sub {
             margin-top: calc(-${PART_GAP + 2}px - var(--gap-grows, 0px));
             white-space: nowrap;
             overflow: hidden;
@@ -3348,16 +3674,6 @@ var cardStyles = [
         b {
             font-weight: 500;
             color: var(--primary-text-color);
-        }
-        .message {
-            font-size: 13px;
-            color: var(--secondary-text-color);
-        }
-        ha-card.line > .message {
-            padding: 16px 12px;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
         }
         button {
             font: inherit;
@@ -3375,7 +3691,8 @@ var cardStyles = [
             border-radius: 4px;
         }
         .tap:focus-visible,
-        .arrow:focus-visible {
+        .arrow:focus-visible,
+        .close:focus-visible {
             outline: 2px solid var(--primary-color);
             outline-offset: 1px;
         }
@@ -3397,61 +3714,6 @@ var cardStyles = [
             font-weight: 400;
             color: var(--secondary-text-color);
         }
-        .segments {
-            display: flex;
-            height: 28px;
-            box-sizing: border-box;
-            border: 1px solid var(--divider-color);
-            border-radius: 14px;
-            overflow: hidden;
-        }
-        .segment {
-            flex: 1 1 0;
-            min-width: 0;
-            position: relative;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 4px;
-            padding: 0 4px;
-            font-size: 12px;
-            line-height: 16px;
-            white-space: nowrap;
-            color: var(--secondary-text-color);
-            --mdc-icon-size: 16px;
-        }
-        .segment ha-icon,
-        .arrow ha-icon {
-            display: flex;
-        }
-        .segment.on {
-            color: var(--primary-color);
-            font-weight: 500;
-            background: color-mix(in srgb, var(--primary-color) 14%, transparent);
-        }
-        /* Out of the flow, but still laid out, so its width can be measured. */
-        .segments.icons .segment-name {
-            position: absolute;
-            visibility: hidden;
-        }
-        /* Inside the control, which clips. An outer ring would lose its sides. */
-        .segment:focus-visible {
-            outline: 2px solid var(--primary-color);
-            outline-offset: -2px;
-            border-radius: 14px;
-        }
-        /* What an empty chart says in the middle of its plot. */
-        .empty {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0 16px;
-            font-size: 13px;
-            text-align: center;
-            color: var(--secondary-text-color);
-        }
         .arrow {
             flex: none;
             display: flex;
@@ -3463,16 +3725,29 @@ var cardStyles = [
             color: var(--secondary-text-color);
             --mdc-icon-size: 20px;
         }
+        .arrow ha-icon,
+        .close ha-icon {
+            display: flex;
+        }
+        .close {
+            flex: none;
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            margin: -4px -8px -4px 0;
+            border-radius: 50%;
+            color: var(--secondary-text-color);
+            --mdc-icon-size: 20px;
+        }
         .arrow:disabled {
             opacity: 0.3;
         }
         @media (hover: hover) {
-            .segment:not(.on):hover {
-                color: var(--primary-text-color);
-            }
-            .tap:not(.look-line):hover {
+            .tap:hover {
                 background: var(--utility-lit);
             }
+            .close:hover,
             .arrow:not(:disabled):hover {
                 color: var(--primary-text-color);
                 background: var(--utility-lit);
@@ -3660,6 +3935,8 @@ function priceDigits(slots) {
 var DEFAULTS2 = {
   ...Object.fromEntries(PRICE_PARTS.map((part) => [part, showsPart(void 0, part)])),
   layout: "full",
+  icon_mode: "auto",
+  icon_color: true,
   chart_rows: DEFAULT_PRICE_ROWS,
   prediction_rows: DEFAULT_PREDICTION_ROWS,
   hours_past: DEFAULT_HOURS_PAST,
@@ -3712,6 +3989,7 @@ var UtilityPriceCardEditor = class extends SiteEditor {
     return {
       ...DEFAULTS2,
       ...config,
+      icon_mode: iconModeOf(config),
       stretch_minutes: String(config.stretch_minutes ?? DEFAULT_STRETCH),
       prediction_start: predictionStart(config),
       shown: this.offered().filter((part) => showsPart(config, part))
@@ -3732,7 +4010,7 @@ var UtilityPriceCardEditor = class extends SiteEditor {
     ].filter(Boolean).join(" ");
     return [
       layoutField(PRICE_LAYOUTS, text),
-      ...siteFields(),
+      ...siteFields(config, text, config.color_by === "thresholds"),
       shownField(this.offered(), (part) => text(`editor.${part}`)),
       dropdown("scope", SCOPES, text),
       ...known ? [numberField("chart_rows", CHART_ROWS[0], CHART_ROWS.at(-1)), numberField("hours_past", 0, 168, 1, "h")] : [],
@@ -3793,8 +4071,7 @@ var UtilityPriceCardEditor = class extends SiteEditor {
         ] : [],
         ...splits && charts ? [{ name: "split_thresholds", selector: { boolean: {} } }] : [],
         ...splits && charts && config.split_thresholds ? [{ name: "grey_others", selector: { boolean: {} } }] : []
-      ] : site && elements.length && charts ? [colorFields(site, elements, text)] : [],
-      interactionsSection()
+      ] : site && elements.length && charts ? [colorFields(site, elements, text)] : []
     ];
   }
   configFrom(config) {
@@ -3866,6 +4143,9 @@ var UtilityPriceCard = class extends SiteCard {
     }
     if (config.color_by != null && !COLOR_BY.includes(config.color_by)) {
       this.fail("invalid_color_by");
+    }
+    if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+      this.fail("invalid_option", ["icon_color"]);
     }
     if (config.scope != null && !SCOPES.includes(config.scope)) {
       this.fail("invalid_scope");
@@ -4019,8 +4299,11 @@ var UtilityPriceCard = class extends SiteCard {
       return A;
     }
     const shown2 = this.site && this.rows ? this.shown(this.site, this.rows) : void 0;
-    const message = !this.config.site ? "no_site" : shown2 ? void 0 : this.rows ? "no_prices" : this.failed;
-    return this.card(this.isLine() ? this.row(shown2) : this.full(shown2), message);
+    return this.card(this.isLine() ? this.row(shown2) : this.full(shown2), shown2 ? void 0 : this.unpriced());
+  }
+  /** Why there are no prices to show. Nothing while they are read. */
+  unpriced() {
+    return this.rows && !this.site?.items.some((item) => item.kind === "sensor") ? { kind: "missing", text: "no_price_sensor" } : this.rows ? { kind: "unavailable", text: "no_prices" } : this.trouble("no_prices");
   }
   row(shown2) {
     if (!shown2) {
@@ -4036,7 +4319,8 @@ var UtilityPriceCard = class extends SiteCard {
           short: this.slotStart(stretch),
           icon: "mdi:arrow-down"
         }
-      ] : []
+      ] : [],
+      this.iconColor(current)
     );
   }
   full(shown2) {
@@ -4049,10 +4333,11 @@ var UtilityPriceCard = class extends SiteCard {
         b2`<span style=${this.tint(current)}>${this.price(shown2, current?.total)}</span>
                               <small>${shown2?.site.price_unit}</small>`,
         "big"
-      ) : A
+      ) : A,
+      this.iconColor(current)
     )}
             <div class="look-sub">${this.told(shown2)}</div>
-            ${toggled ? this.segments(
+            ${toggled ? segments(
       (shown2 ? SCOPES : []).map((value) => ({
         value,
         name: value === "all" ? this.text("card.whole_price") : this.movers(shown2),
@@ -4137,7 +4422,9 @@ var UtilityPriceCard = class extends SiteCard {
     return b2`<div class="chart ${name}" style="flex-basis: ${height}px">
             ${name === "ahead" ? this.chartHeading(this.text("card.prediction")) : A}
             <div class="frame">
-                <div class="look-plot">${text ? b2`<span class="empty">${text}</span>` : A}</div>
+                <div class="look-plot">
+                    ${text ? nothingToShow("mdi:cloud-off-outline", text, { middle: true, beside: this.low }) : A}
+                </div>
             </div>
             <div class="axis"></div>
         </div>`;
@@ -4231,6 +4518,10 @@ var UtilityPriceCard = class extends SiteCard {
   tinted() {
     return this.config?.color_by === "thresholds" && sortedThresholds(this.config.thresholds).length > 0;
   }
+  /** The icon's colour, by the threshold the price now reaches. */
+  iconColor(current) {
+    return current && this.tinted() && this.config?.icon_color !== false ? this.threshold(current) : void 0;
+  }
   /** The colour of a figure of one slot. */
   tint(slot) {
     return slot && this.tinted() ? `color: ${this.threshold(slot)}` : A;
@@ -4252,11 +4543,11 @@ var UtilityPriceCard = class extends SiteCard {
   chart(name, height, shown2, slots, predictions, from, to, legend, boundary, miss) {
     const { prices, site } = shown2;
     const { step, end, bottom, ticks } = this.scale(prices, slots, predictions, legend !== A);
-    const numbers = step ? ticks.filter((tick) => tick !== 0) : [];
+    const numbers2 = step ? ticks.filter((tick) => tick !== 0) : [];
     const span = end + bottom || 1;
     const place = (value) => (end - value) / span * 100;
     const covered = legend === A ? 0 : this.covered * 100;
-    const told = numbers.filter((tick) => !covered || place(tick * step) >= covered);
+    const told = numbers2.filter((tick) => !covered || place(tick * step) >= covered);
     const edge = (tick) => place(tick * step) < 0.01 || place(tick * step) > 99.99;
     const across = (at) => (at - from) / (to - from) * 1e3;
     const gap = slots.length < DENSE_FROM ? 0.16 : 0;
@@ -4314,7 +4605,7 @@ var UtilityPriceCard = class extends SiteCard {
                     <div class="numbers" aria-hidden="true">
                         <i
                             data-room=${numbersRoom(
-      numbers.map((tick) => this.number(tick * step, decimals(step))),
+      numbers2.map((tick) => this.number(tick * step, decimals(step))),
       site.price_unit
     )}
                         ></i>
@@ -4797,7 +5088,7 @@ var HOUR_MS4 = 36e5;
 var DENSE_FROM2 = 40;
 var BAR_HOURS = { hour: 1, day: 24, month: 730 };
 var DASH2 = "\u2013";
-var total = (segments) => segments.reduce((sum2, segment) => sum2 + segment.value, 0);
+var total = (segments2) => segments2.reduce((sum2, segment) => sum2 + segment.value, 0);
 var UtilityCostCard = class extends SiteCard {
   constructor() {
     super();
@@ -4809,11 +5100,7 @@ var UtilityCostCard = class extends SiteCard {
     /** Whether the latest press was a finger's, as not every browser tells it of a click. */
     this.touching = false;
     this.statistics = new StatisticsCache();
-    new ScrollFade(
-      this,
-      () => this.renderRoot.querySelectorAll(".look-scroll"),
-      () => "both"
-    );
+    new ScrollFade(this, () => this.renderRoot.querySelectorAll(".look-scroll"));
   }
   static getConfigElement() {
     return document.createElement("utility-cost-card-editor");
@@ -5019,7 +5306,7 @@ var UtilityCostCard = class extends SiteCard {
     const layout = this.config.layout ?? "full";
     return this.card(
       layout === "line" ? this.row(site, view, bill) : layout === "compact" ? this.compact(site, view, bill) : this.full(site, view, bill),
-      !this.config.site ? "no_site" : this.failed
+      this.trouble("unavailable")
     );
   }
   full(site, view, bill) {
@@ -5033,7 +5320,7 @@ var UtilityCostCard = class extends SiteCard {
                       >${before}${this.tappable(site && !sells(site) ? this.sensor("site_price") : void 0, b2`<b>${said}</b>`)}${after}</span
                   >` : A
     )}
-        ${shows(config, "show_periods") ? this.segments(
+        ${shows(config, "show_periods") ? segments(
       followed.map((value) => ({ value, name: this.text(`periods.${value}`), icon: PERIOD_ICONS[value] })),
       site && this.periodOf(site),
       (period) => this.pick(period)
@@ -5249,14 +5536,14 @@ var UtilityCostCard = class extends SiteCard {
             >${percent > 0 ? "\u25B2" : "\u25BC"} ${this.number(Math.abs(percent), 0)} %</span
         >`;
   }
-  stripes(segments, whole, along) {
-    return segments.filter((segment) => segment.value > 0).map((segment) => b2`<i style="${along}: ${segment.value / whole * 100}%; background: ${segment.color}"></i>`);
+  stripes(segments2, whole, along) {
+    return segments2.filter((segment) => segment.value > 0).map((segment) => b2`<i style="${along}: ${segment.value / whole * 100}%; background: ${segment.color}"></i>`);
   }
   share(bill) {
-    const segments = (bill?.segments ?? []).filter((segment) => segment.value > 0);
+    const segments2 = (bill?.segments ?? []).filter((segment) => segment.value > 0);
     const against = (bill?.against ?? []).filter((segment) => segment.value > 0);
-    const whole = Math.max(total(segments), total(against)) || 1;
-    const shares = total(segments) || 1;
+    const whole = Math.max(total(segments2), total(against)) || 1;
+    const shares = total(segments2) || 1;
     const side = (event) => {
       if (event.pointerType === "touch") {
         return;
@@ -5265,10 +5552,10 @@ var UtilityCostCard = class extends SiteCard {
       this.sharing = event.clientX - bar.left < bar.width / 2 ? "left" : "right";
     };
     return b2`<div class="share" @pointermove=${side} @pointerleave=${() => this.sharing = void 0}>
-            <div class="share-bar" role="img" aria-label=${this.text("card.share")}>${this.stripes(segments, whole, "width")}</div>
+            <div class="share-bar" role="img" aria-label=${this.text("card.share")}>${this.stripes(segments2, whole, "width")}</div>
             ${this.twoSided() ? b2`<div class="share-bar against" aria-hidden="true">${this.stripes(against, whole, "width")}</div>` : A}
             ${this.sharing && bill ? b2`<div class="look-tip tip" style="${this.sharing}: 0" aria-hidden="true">
-                          ${segments.map(
+                          ${segments2.map(
       (segment) => this.entry(segment, `${this.money(segment.value)} \xB7 ${this.number(segment.value / shares * 100, 0)} %`)
     )}
                           ${against.map((segment) => this.entry(segment, this.money(-segment.value)))}
@@ -5286,7 +5573,9 @@ var UtilityCostCard = class extends SiteCard {
   empty(text) {
     return b2`<div class="chart" style="flex-basis: ${this.chartBasis()}px">
             <div class="frame">
-                <div class="look-plot bars">${text ? b2`<span class="empty">${text}</span>` : A}</div>
+                <div class="look-plot bars">
+                    ${text ? nothingToShow("mdi:chart-line", text, { middle: true, beside: this.low }) : A}
+                </div>
             </div>
             <div class="axis"></div>
         </div>`;
@@ -5332,10 +5621,10 @@ var UtilityCostCard = class extends SiteCard {
     const costTop = cost.step * steps || 1;
     const rateTop = rate.step * (steps - cost.below) || 1;
     const zero = at(0);
-    const currency = new Intl.NumberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
-    const numbers = (step, unit, kind) => step ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= headroom * 100 || kind === "cost" && !this.covered).map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` })) : [];
-    const costNumbers = numbers(cost.step, currency, "cost");
-    const rateNumbers = most > 0 ? numbers(rate.step, this.rateUnit(site), "rate") : [];
+    const currency = numberFormat(this.language(), { style: "currency", currency: site.currency }).formatToParts(0).find((piece) => piece.type === "currency")?.value ?? site.currency;
+    const numbers2 = (step, unit, kind) => step ? [...ticks, ...kind === "cost" && cost.below ? [-cost.below] : []].filter((tick) => kind === "cost" ? tick !== 0 : tick > 0).filter((tick) => 100 - at(tick) >= headroom * 100 || kind === "cost" && !this.covered).map((tick, index) => ({ tick, text: `${this.number(tick * step, decimals(step))}${index ? "" : ` ${unit}`}` })) : [];
+    const costNumbers = numbers2(cost.step, currency, "cost");
+    const rateNumbers = most > 0 ? numbers2(rate.step, this.rateUnit(site), "rate") : [];
     const costRoom = cost.step ? ticks.filter((tick) => tick > 0).map((tick) => this.number(tick * cost.step, decimals(cost.step))) : [];
     const side = (shown2, kind) => b2`<div class="numbers ${kind}" aria-hidden="true">
                 ${kind === "cost" ? b2`<i data-room=${numbersRoom(costRoom, currency)}></i>` : A}
@@ -5401,7 +5690,7 @@ var UtilityCostCard = class extends SiteCard {
   }
   /** A bar with both sides: the side that counts up over zero, the other under it, and a mark at what they come to. */
   stacks(bill, span, zero) {
-    const sum2 = (segments) => segments.reduce((total2, segment) => total2 + segment.value, 0);
+    const sum2 = (segments2) => segments2.reduce((total2, segment) => total2 + segment.value, 0);
     const up = sum2(bill.segments);
     const down = sum2(bill.against);
     return b2`<span class="stack up" style="bottom: ${zero}%; height: ${up / span * 100}%"
@@ -5412,7 +5701,7 @@ var UtilityCostCard = class extends SiteCard {
   }
   /** What the bar pointed at holds: its cost by element, its consumption and what that cost on average. */
   tip(site, part, column, bill, digits, across, opens) {
-    const segments = [
+    const segments2 = [
       ...bill.segments.filter((segment) => segment.value > 0),
       ...bill.against.filter((segment) => segment.value > 0).map((segment) => ({ ...segment, value: -segment.value }))
     ];
@@ -5421,8 +5710,8 @@ var UtilityCostCard = class extends SiteCard {
     const side = across < 0.5 ? `left: ${(across + 1 / 48) * 100}%` : `right: ${(1 - across + 1 / 48) * 100}%`;
     return b2`<div class="look-tip tip" style=${side} aria-hidden="true">
             <b>${this.columnLabel(part, column)}</b>
-            ${segments.length > 1 ? segments.map((segment) => this.entry(segment, this.money(segment.value, digits))) : A}
-            <span class=${segments.length > 1 ? "rule" : ""}
+            ${segments2.length > 1 ? segments2.map((segment) => this.entry(segment, this.money(segment.value, digits))) : A}
+            <span class=${segments2.length > 1 ? "rule" : ""}
                 ><span>${this.text("card.total")}</span><b>${this.money(bill.total, digits)}</b></span
             >
             ${column.future || !shows(this.config, "show_usage") ? A : b2`<span

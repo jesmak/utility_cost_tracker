@@ -49,6 +49,9 @@
       "not_positive": "Kertoimen täytyy olla suurempi kuin nolla.",
       "no_symbol": "Anna sadasosalle tunnus, kun hinnat ovat sadasosina."
     },
+    "create_entry": {
+      "default": "Käyttökulu- ja käyttöhintakortin resurssi on nyt lisätty. Päivitä selain, jotta kortit ovat käytettävissä ja näkyvät korttivalitsimessa."
+    },
     "abort": {
       "reconfigure_successful": "Tallennettu."
     }
