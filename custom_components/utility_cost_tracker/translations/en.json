@@ -1,0 +1,432 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Utility cost tracker",
+        "description": "A site is something you get one bill for, such as the electricity of your home. Once it's added, open it to add the prices and fees from the bill.",
+        "data": {
+          "name": "Name",
+          "utility": "Utility",
+          "consumption_entity": "Meter",
+          "factor": "Conversion factor",
+          "periods": "Periods",
+          "price_unit": "Price unit",
+          "hundredth_symbol": "Symbol for hundredths"
+        },
+        "data_description": {
+          "name": "Such as Home electricity.",
+          "utility": "The site gets the usual cost elements for it, such as Energy and Transfer for electricity. You can rename or remove them later.",
+          "consumption_entity": "The sensor with the meter's running total, such as the energy bought in kWh, the energy sold to the grid for electricity production, or the water used in m³.",
+          "factor": "The meter reading is multiplied by this before any price. Leave it at 1 unless the reading needs converting, such as gas from m³ to kWh.",
+          "periods": "Every cost gets a sensor for each period you choose.",
+          "price_unit": "Whether you type prices in your currency or in its hundredths, such as cents per kWh. The price sensors show prices in the same unit. Costs are always in the currency set in Home Assistant.",
+          "hundredth_symbol": "Such as c, öre or p. Only used when prices are in hundredths."
+        }
+      },
+      "reconfigure": {
+        "title": "Utility cost tracker",
+        "description": "Changes take effect right away. What has been counted so far stays.",
+        "data": {
+          "utility": "Utility",
+          "consumption_entity": "Meter",
+          "factor": "Conversion factor",
+          "periods": "Periods",
+          "price_unit": "Price unit",
+          "hundredth_symbol": "Symbol for hundredths"
+        },
+        "data_description": {
+          "utility": "Sets the icon of the sensors.",
+          "consumption_entity": "The sensor with the meter's running total, such as the energy bought in kWh, the energy sold to the grid for electricity production, or the water used in m³.",
+          "factor": "The meter reading is multiplied by this before any price. Leave it at 1 unless the reading needs converting, such as gas from m³ to kWh.",
+          "periods": "Every cost gets a sensor for each period you choose.",
+          "price_unit": "Whether you type prices in your currency or in its hundredths, such as cents per kWh. The price sensors show prices in the same unit. Costs are always in the currency set in Home Assistant.",
+          "hundredth_symbol": "Such as c, öre or p. Only used when prices are in hundredths."
+        }
+      }
+    },
+    "error": {
+      "no_periods": "Choose at least one period.",
+      "not_positive": "The factor has to be more than zero.",
+      "no_symbol": "Give a symbol for hundredths when prices are in hundredths."
+    },
+    "create_entry": {
+      "default": "The utility cost and utility price cards' resource has now been added. Refresh your browser to make the cards usable and visible in the card picker."
+    },
+    "abort": {
+      "reconfigure_successful": "Saved."
+    }
+  },
+  "config_subentries": {
+    "element": {
+      "initiate_flow": {
+        "user": "Add cost element",
+        "reconfigure": "Edit cost element"
+      },
+      "entry_type": "Cost element",
+      "step": {
+        "user": {
+          "title": "Cost element",
+          "description": "A part of the bill with its own tax rate, such as Energy or Transfer.",
+          "data": {
+            "name": "Name",
+            "tax": "Tax rate",
+            "income": "Income"
+          },
+          "data_description": {
+            "tax": "Such as value added tax. Each item says whether it's taxed. Leave it at 0 if there's no tax.",
+            "income": "Turn this on for what you're paid, such as produced energy sold to the grid. Its sensors show the income as a positive amount, and it's subtracted from the site's total."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit cost element",
+          "description": "Changes take effect right away.",
+          "data": {
+            "name": "Name",
+            "tax": "Tax rate",
+            "income": "Income"
+          },
+          "data_description": {
+            "tax": "Such as value added tax. Each item says whether it's taxed. Leave it at 0 if there's no tax.",
+            "income": "Turn this on for what you're paid, such as produced energy sold to the grid. Its sensors show the income as a positive amount, and it's subtracted from the site's total."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "item": {
+      "initiate_flow": {
+        "user": "Add item",
+        "reconfigure": "Edit item"
+      },
+      "entry_type": "Item",
+      "step": {
+        "user": {
+          "title": "Item",
+          "description": "What kind of cost is it?",
+          "menu_options": {
+            "constant": "Fixed price per unit",
+            "sensor": "Price per unit from a sensor",
+            "fixed_fee": "Fixed fee"
+          }
+        },
+        "constant": {
+          "title": "Fixed price per unit",
+          "description": "Such as the seller's margin, the electricity tax, a transfer price or water per m³.",
+          "data": {
+            "name": "Name",
+            "element": "Cost element",
+            "price": "Price per unit",
+            "new_price": "New price per unit",
+            "price_from": "New price from",
+            "taxed": "Taxed",
+            "includes_tax": "Price includes tax",
+            "timing": "When it applies",
+            "consumption_entity": "Separate meter",
+            "factor": "Conversion factor"
+          },
+          "data_description": {
+            "price_from": "The new price takes over at the start of this day. Fill in both to enter a price change ahead of time, or leave both empty.",
+            "taxed": "The cost element's tax rate is added to this.",
+            "includes_tax": "Turn this on if you're typing the price with tax, the way your contract or bill shows it.",
+            "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do, such as night transfer next to a day price.",
+            "consumption_entity": "Leave it empty to use the site's meter. Pick a sub-meter, such as a car charger's, to price only what it measures.",
+            "factor": "The consumption is multiplied by this before pricing, such as 0.9 if wastewater is billed on 90 % of the water. Otherwise leave it at 1."
+          }
+        },
+        "sensor": {
+          "title": "Price per unit from a sensor",
+          "description": "Such as a spot price. The multiplier converts the sensor's value to the unit of your other prices, and the addition adds a fixed part to it, such as a margin.",
+          "data": {
+            "name": "Name",
+            "element": "Cost element",
+            "price_entity": "Price sensor",
+            "multiplier": "Multiplier",
+            "addend": "Addition",
+            "taxed": "Taxed",
+            "includes_tax": "Price includes tax",
+            "prediction_entity": "Price prediction sensor",
+            "timing": "When it applies",
+            "consumption_entity": "Separate meter",
+            "factor": "Conversion factor"
+          },
+          "data_description": {
+            "multiplier": "Converts the sensor's value to the unit you type prices in, such as 100 when the sensor's price is in the currency and your other prices are in hundredths. Otherwise leave it at 1.",
+            "addend": "Added after the multiplier. Otherwise leave it at 0.",
+            "taxed": "The cost element's tax rate is added to this.",
+            "includes_tax": "Turn this on if the sensor's price, and the addition, already include tax.",
+            "prediction_entity": "A sensor that lists predicted prices further ahead than the known ones.",
+            "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do, such as night transfer next to a day price.",
+            "consumption_entity": "Leave it empty to use the site's meter. Pick a sub-meter, such as a car charger's, to price only what it measures.",
+            "factor": "The consumption is multiplied by this before pricing. Otherwise leave it at 1."
+          }
+        },
+        "fixed_fee": {
+          "title": "Fixed fee",
+          "description": "Such as a monthly basic fee. It's added in full at the start of each period, however much you use, and shows in the sensors of that period and longer ones.",
+          "data": {
+            "name": "Name",
+            "element": "Cost element",
+            "price": "Amount",
+            "new_price": "New amount",
+            "price_from": "New amount from",
+            "fee_period": "Charged every",
+            "taxed": "Taxed",
+            "includes_tax": "Amount includes tax"
+          },
+          "data_description": {
+            "price": "In your currency, also when prices are typed in hundredths. Use a negative amount for a credit.",
+            "price_from": "The first period that starts on this day or later is charged the new amount. Fill in both to enter a change ahead of time, or leave both empty.",
+            "taxed": "The cost element's tax rate is added to this.",
+            "includes_tax": "Turn this on if you're typing the amount with tax, the way your contract or bill shows it."
+          }
+        },
+        "prediction": {
+          "title": "Price prediction",
+          "description": "How the prediction sensor gives its prices.",
+          "data": {
+            "prediction_multiplier": "Prediction multiplier",
+            "prediction_includes_tax": "Prediction includes tax"
+          },
+          "data_description": {
+            "prediction_multiplier": "For when the price has to be converted, such as from euros to cents. If it doesn't, leave it at 1.",
+            "prediction_includes_tax": "Select this if the predicted price already includes the tax."
+          }
+        },
+        "window": {
+          "title": "When it applies",
+          "description": "The price applies between these times, on the days and in the months you choose.",
+          "data": {
+            "start": "From",
+            "end": "Until",
+            "weekdays": "Weekdays",
+            "months": "Months"
+          },
+          "data_description": {
+            "end": "An end before the start runs over midnight, such as 22:00 to 07:00. The same time for both means all day.",
+            "weekdays": "Leave it empty for every day.",
+            "months": "Leave it empty for every month."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit item",
+          "description": "Changes take effect right away.",
+          "data": {
+            "name": "Name",
+            "element": "Cost element",
+            "price": "Price",
+            "new_price": "New price",
+            "price_from": "New price from",
+            "price_entity": "Price sensor",
+            "multiplier": "Multiplier",
+            "addend": "Addition",
+            "fee_period": "Charged every",
+            "taxed": "Taxed",
+            "includes_tax": "Price includes tax",
+            "prediction_entity": "Price prediction sensor",
+            "timing": "When it applies",
+            "consumption_entity": "Separate meter",
+            "factor": "Conversion factor"
+          },
+          "data_description": {
+            "price_from": "The new price takes over at the start of this day, or for a fixed fee, from the first period that starts on it or later. Fill in both or leave both empty.",
+            "includes_tax": "Turn this on if you're typing the price with tax, the way your contract or bill shows it.",
+            "prediction_entity": "A sensor that lists predicted prices further ahead than the known ones.",
+            "timing": "Choose at other times for a price that applies whenever none of the element's time-limited prices do.",
+            "consumption_entity": "Leave it empty to use the site's meter."
+          }
+        }
+      },
+      "error": {
+        "includes_untaxed": "A price can only include tax if it's taxed.",
+        "dated_incomplete": "Fill in both the new price and its date, or leave both empty."
+      },
+      "abort": {
+        "no_elements": "Add a cost element first. Every item belongs to one.",
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "cheapest_hours": {
+      "initiate_flow": {
+        "user": "Add cheapest hours",
+        "reconfigure": "Edit cheapest hours"
+      },
+      "entry_type": "Cheapest hours",
+      "step": {
+        "user": {
+          "title": "Cheapest hours",
+          "description": "Finds the cheapest hours of the day, or of a part of it, such as for a dishwasher or a water heater.",
+          "data": {
+            "name": "Name",
+            "hours": "How many hours",
+            "in_a_row": "In a row",
+            "start": "From",
+            "end": "Until"
+          },
+          "data_description": {
+            "name": "Such as Dishwasher.",
+            "in_a_row": "Turn this off for something that can stop and go on later, such as a water heater. The cheapest times are then chosen one by one, in steps as long as the price sensor's, such as 15 minutes.",
+            "start": "The hours are looked for between these times. They are chosen once the prices for all of that time are known.",
+            "end": "An end before the start runs over midnight, such as 22:00 to 07:00. The same time for both means all day."
+          }
+        },
+        "reconfigure": {
+          "title": "Edit cheapest hours",
+          "description": "Changes take effect right away.",
+          "data": {
+            "name": "Name",
+            "hours": "How many hours",
+            "in_a_row": "In a row",
+            "start": "From",
+            "end": "Until"
+          },
+          "data_description": {
+            "in_a_row": "Turn this off for something that can stop and go on later, such as a water heater. The cheapest times are then chosen one by one, in steps as long as the price sensor's, such as 15 minutes.",
+            "start": "The hours are looked for between these times. They are chosen once the prices for all of that time are known.",
+            "end": "An end before the start runs over midnight, such as 22:00 to 07:00. The same time for both means all day."
+          }
+        }
+      },
+      "error": {
+        "too_long": "There aren't that many hours between these times."
+      },
+      "abort": {
+        "no_changing_price": "Add an item with a price from a sensor first. The hours are chosen by its coming prices.",
+        "reconfigure_successful": "Saved."
+      }
+    }
+  },
+  "selector": {
+    "utility": {
+      "options": {
+        "electricity": "Electricity",
+        "electricity_production": "Electricity production",
+        "water": "Water",
+        "gas": "Gas",
+        "district_heating": "District heating",
+        "other": "Something else"
+      }
+    },
+    "default_element": {
+      "options": {
+        "energy": "Energy",
+        "transfer": "Transfer",
+        "water": "Water",
+        "wastewater": "Wastewater",
+        "gas": "Gas",
+        "basic_fee": "Basic fee",
+        "costs": "Costs",
+        "sold_energy": "Sold energy",
+        "production_transfer": "Production transfer"
+      }
+    },
+    "price_unit": {
+      "options": {
+        "currency": "Currency",
+        "hundredths": "Hundredths of the currency"
+      }
+    },
+    "timing": {
+      "options": {
+        "always": "Always",
+        "window": "At set times",
+        "other_times": "At other times"
+      }
+    },
+    "period": {
+      "options": {
+        "hour": "Hour",
+        "day": "Day",
+        "week": "Week",
+        "month": "Month",
+        "year": "Year"
+      }
+    },
+    "fee_period": {
+      "options": {
+        "day": "Day",
+        "month": "Month",
+        "year": "Year"
+      }
+    },
+    "weekday": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
+    },
+    "month": {
+      "options": {
+        "1": "January",
+        "2": "February",
+        "3": "March",
+        "4": "April",
+        "5": "May",
+        "6": "June",
+        "7": "July",
+        "8": "August",
+        "9": "September",
+        "10": "October",
+        "11": "November",
+        "12": "December"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cheapest_now": { "name": "{name}, cheapest hours now" }
+    },
+    "sensor": {
+      "cheapest_start": { "name": "{name}, cheapest hours start" },
+      "site_tax_hour": { "name": "Tax this hour" },
+      "site_tax_day": { "name": "Tax today" },
+      "site_tax_week": { "name": "Tax this week" },
+      "site_tax_month": { "name": "Tax this month" },
+      "site_tax_year": { "name": "Tax this year" },
+      "site_total_hour": { "name": "Total this hour" },
+      "site_total_day": { "name": "Total today" },
+      "site_total_week": { "name": "Total this week" },
+      "site_total_month": { "name": "Total this month" },
+      "site_total_year": { "name": "Total this year" },
+      "element_usage_hour": { "name": "{name} usage before tax this hour", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_day": { "name": "{name} usage before tax today", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_week": { "name": "{name} usage before tax this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_month": { "name": "{name} usage before tax this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_year": { "name": "{name} usage before tax this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_with_tax_hour": { "name": "{name} usage with tax this hour", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_with_tax_day": { "name": "{name} usage with tax today", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_with_tax_week": { "name": "{name} usage with tax this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_with_tax_month": { "name": "{name} usage with tax this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_usage_with_tax_year": { "name": "{name} usage with tax this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_tax_hour": { "name": "{name} tax this hour", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_tax_day": { "name": "{name} tax today", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_tax_week": { "name": "{name} tax this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_tax_month": { "name": "{name} tax this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_tax_year": { "name": "{name} tax this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_total_hour": { "name": "{name} total this hour", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_total_day": { "name": "{name} total today", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_total_week": { "name": "{name} total this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_total_month": { "name": "{name} total this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "element_total_year": { "name": "{name} total this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "item_hour": { "name": "{name} this hour", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "item_day": { "name": "{name} today", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "item_week": { "name": "{name} this week", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "item_month": { "name": "{name} this month", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "item_year": { "name": "{name} this year", "state_attributes": { "negative_value": { "name": "Negative value" } } },
+      "site_price": {
+        "name": "Price now",
+        "state_attributes": { "prices_today": { "name": "Prices today" }, "prices_tomorrow": { "name": "Prices tomorrow" } }
+      },
+      "element_price": {
+        "name": "{name} price now",
+        "state_attributes": { "prices_today": { "name": "Prices today" }, "prices_tomorrow": { "name": "Prices tomorrow" } }
+      }
+    }
+  }
+}

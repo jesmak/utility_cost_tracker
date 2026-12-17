@@ -1,0 +1,432 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Utility cost tracker",
+        "description": "Kuluseurannan kohde, esimerkiksi kodin sähkö. Kun kohde on lisätty, avaa se ja lisää siihen kuluseurannan eri osat.",
+        "data": {
+          "name": "Nimi",
+          "utility": "Mitä seurataan",
+          "consumption_entity": "Mittari",
+          "factor": "Muuntokerroin",
+          "periods": "Jaksot",
+          "price_unit": "Hintayksikkö",
+          "hundredth_symbol": "Sadasosan tunnus"
+        },
+        "data_description": {
+          "name": "Esimerkiksi Kodin sähkö.",
+          "utility": "Kohteelle tehdään valmiiksi tyypilliset kululajit, esimerkiksi sähkölle Energia ja Siirto. Voit muokata ja poistaa niitä myöhemmin.",
+          "consumption_entity": "Anturi, jossa on mittarin kokonaislukema, esimerkiksi ostettu sähkö kilowattitunteina, sähköntuotannossa verkkoon myyty sähkö tai kulutettu vesi kuutioina.",
+          "factor": "Mittarin lukema kerrotaan tällä ennen hinnoittelua. Jätä arvoksi 1, ellei lukemaa tarvitse muuntaa, kuten kaasua kuutioista kilowattitunneiksi.",
+          "periods": "Jokaisesta kulusta luodaan anturi jokaiselle valitulle jaksolle.",
+          "price_unit": "Kirjoitatko hinnat valuuttana vai sen sadasosina, esimerkiksi sentteinä kilowattitunnilta. Hinta-anturit näyttävät hinnat samassa yksikössä. Kustannukset ovat aina Home Assistantiin asetetussa valuutassa.",
+          "hundredth_symbol": "Esimerkiksi c, snt tai öre. Käytetään vain, kun hinnat ovat sadasosina."
+        }
+      },
+      "reconfigure": {
+        "title": "Utility cost tracker",
+        "description": "Muutokset tulevat voimaan heti. Tähän asti lasketut summat säilyvät.",
+        "data": {
+          "utility": "Mitä seurataan",
+          "consumption_entity": "Mittari",
+          "factor": "Muuntokerroin",
+          "periods": "Jaksot",
+          "price_unit": "Hintayksikkö",
+          "hundredth_symbol": "Sadasosan tunnus"
+        },
+        "data_description": {
+          "utility": "Määrää antureiden kuvakkeen.",
+          "consumption_entity": "Anturi, jossa on mittarin kokonaislukema, esimerkiksi ostettu sähkö kilowattitunteina, sähköntuotannossa verkkoon myyty sähkö tai kulutettu vesi kuutioina.",
+          "factor": "Mittarin lukema kerrotaan tällä ennen hinnoittelua. Jätä arvoksi 1, ellei lukemaa tarvitse muuntaa, kuten kaasua kuutioista kilowattitunneiksi.",
+          "periods": "Jokaisesta kulusta luodaan anturi jokaiselle valitulle jaksolle.",
+          "price_unit": "Kirjoitatko hinnat valuuttana vai sen sadasosina, esimerkiksi sentteinä kilowattitunnilta. Hinta-anturit näyttävät hinnat samassa yksikössä. Kustannukset ovat aina Home Assistantiin asetetussa valuutassa.",
+          "hundredth_symbol": "Esimerkiksi c, snt tai öre. Käytetään vain, kun hinnat ovat sadasosina."
+        }
+      }
+    },
+    "error": {
+      "no_periods": "Valitse ainakin yksi jakso.",
+      "not_positive": "Kertoimen täytyy olla suurempi kuin nolla.",
+      "no_symbol": "Anna sadasosalle tunnus, kun hinnat ovat sadasosina."
+    },
+    "create_entry": {
+      "default": "Käyttökulu- ja käyttöhintakortin resurssi on nyt lisätty. Päivitä selain, jotta kortit ovat käytettävissä ja näkyvät korttivalitsimessa."
+    },
+    "abort": {
+      "reconfigure_successful": "Tallennettu."
+    }
+  },
+  "config_subentries": {
+    "element": {
+      "initiate_flow": {
+        "user": "Lisää kululaji",
+        "reconfigure": "Muokkaa kululajia"
+      },
+      "entry_type": "Kululaji",
+      "step": {
+        "user": {
+          "title": "Kululaji",
+          "description": "Laskun osa, jolla on oma verokanta, esimerkiksi Energia tai Siirto.",
+          "data": {
+            "name": "Nimi",
+            "tax": "Verokanta",
+            "income": "Tulo"
+          },
+          "data_description": {
+            "tax": "Esimerkiksi arvonlisävero. Jokaisen kulun kohdalla valitaan, lisätäänkö vero siihen. Jätä arvoksi 0, jos veroa ei ole.",
+            "income": "Valitse tämä, jos sinulle maksetaan tästä, esimerkiksi verkkoon myydystä sähköstä. Sen anturit näyttävät tulon positiivisena, ja se vähennetään kohteen kokonaissummasta."
+          }
+        },
+        "reconfigure": {
+          "title": "Muokkaa kululajia",
+          "description": "Muutokset tulevat voimaan heti.",
+          "data": {
+            "name": "Nimi",
+            "tax": "Verokanta",
+            "income": "Tulo"
+          },
+          "data_description": {
+            "tax": "Esimerkiksi arvonlisävero. Jokaisen kulun kohdalla valitaan, lisätäänkö vero siihen. Jätä arvoksi 0, jos veroa ei ole.",
+            "income": "Valitse tämä, jos sinulle maksetaan tästä, esimerkiksi verkkoon myydystä sähköstä. Sen anturit näyttävät tulon positiivisena, ja se vähennetään kohteen kokonaissummasta."
+          }
+        }
+      },
+      "abort": {
+        "reconfigure_successful": "Tallennettu."
+      }
+    },
+    "item": {
+      "initiate_flow": {
+        "user": "Lisää kulu",
+        "reconfigure": "Muokkaa kulua"
+      },
+      "entry_type": "Kulu",
+      "step": {
+        "user": {
+          "title": "Kulu",
+          "description": "Millainen kulu on kyseessä?",
+          "menu_options": {
+            "constant": "Kiinteä yksikköhinta",
+            "sensor": "Yksikköhinta Home Assistant anturista",
+            "fixed_fee": "Kiinteä maksu"
+          }
+        },
+        "constant": {
+          "title": "Kiinteä yksikköhinta",
+          "description": "Esimerkiksi myyjän marginaali, sähkövero, siirtohinta tai veden kuutiohinta.",
+          "data": {
+            "name": "Nimi",
+            "element": "Kululaji",
+            "price": "Yksikköhinta",
+            "new_price": "Uusi yksikköhinta",
+            "price_from": "Uusi hinta alkaen",
+            "taxed": "Verollinen",
+            "includes_tax": "Hinta sisältää veron",
+            "timing": "Milloin voimassa",
+            "consumption_entity": "Erillinen mittari",
+            "factor": "Muuntokerroin"
+          },
+          "data_description": {
+            "price_from": "Uusi hinta tulee voimaan tämän päivän alusta. Täytä molemmat, kun tiedät hinnanmuutoksen etukäteen, tai jätä molemmat tyhjiksi.",
+            "taxed": "Kululajin vero lisätään tähän kuluun.",
+            "includes_tax": "Valitse tämä, jos kirjoitat hinnan verollisena, niin kuin se lukee sopimuksessa tai laskussa.",
+            "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole. Esimerkiksi yösiirto päiväsiirron rinnalla.",
+            "consumption_entity": "Jätä tyhjäksi, niin käytetään kohteen mittaria. Valitse alamittari, esimerkiksi autolaturin, jos hinnoitellaan vain sen kulutus.",
+            "factor": "Kulutus kerrotaan tällä ennen hinnoittelua, esimerkiksi 0,9, jos jätevesi laskutetaan 90 prosentista vedestä. Muuten jätä arvoksi 1."
+          }
+        },
+        "sensor": {
+          "title": "Yksikköhinta anturista",
+          "description": "Esimerkiksi pörssisähkön hinta. Kertoimella anturin arvo muunnetaan samaan yksikköön kuin muut hinnat, ja lisäyksellä hintaan voi lisätä kiinteän osan, kuten marginaalin.",
+          "data": {
+            "name": "Nimi",
+            "element": "Kululaji",
+            "price_entity": "Hinta-anturi",
+            "multiplier": "Kerroin",
+            "addend": "Lisäys",
+            "taxed": "Verollinen",
+            "includes_tax": "Hinta sisältää veron",
+            "prediction_entity": "Hintaennusteanturi",
+            "timing": "Milloin voimassa",
+            "consumption_entity": "Erillinen mittari",
+            "factor": "Muuntokerroin"
+          },
+          "data_description": {
+            "multiplier": "Muuntaa anturin arvon samaan yksikköön kuin muut hinnat, esimerkiksi 100, kun anturin hinta on valuuttana ja muut hinnat sadasosina. Muuten jätä arvoksi 1.",
+            "addend": "Lisätään kertoimen jälkeen. Muuten jätä arvoksi 0.",
+            "taxed": "Kululajin vero lisätään tähän kuluun.",
+            "includes_tax": "Valitse tämä, jos anturin hinta ja lisäys sisältävät jo veron.",
+            "prediction_entity": "Anturi, jossa on ennustettuja hintoja tiedossa olevia pidemmälle.",
+            "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole. Esimerkiksi yösiirto päiväsiirron rinnalla.",
+            "consumption_entity": "Jätä tyhjäksi, niin käytetään kohteen mittaria. Valitse alamittari, esimerkiksi autolaturin, jos hinnoitellaan vain sen kulutus.",
+            "factor": "Kulutus kerrotaan tällä ennen hinnoittelua. Muuten jätä arvoksi 1."
+          }
+        },
+        "fixed_fee": {
+          "title": "Kiinteä maksu",
+          "description": "Esimerkiksi kuukausittainen perusmaksu. Se lisätään kokonaan jokaisen jakson alussa kulutuksesta riippumatta, ja se näkyy sen jakson ja pidempien jaksojen antureissa.",
+          "data": {
+            "name": "Nimi",
+            "element": "Kululaji",
+            "price": "Summa",
+            "new_price": "Uusi summa",
+            "price_from": "Uusi summa alkaen",
+            "fee_period": "Veloitusjakso",
+            "taxed": "Verollinen",
+            "includes_tax": "Summa sisältää veron"
+          },
+          "data_description": {
+            "price": "Valuuttana, vaikka hinnat kirjoitettaisiin sadasosina. Hyvitys merkitään negatiivisena.",
+            "price_from": "Uusi summa veloitetaan ensimmäisestä jaksosta, joka alkaa tänä päivänä tai myöhemmin. Täytä molemmat, kun tiedät muutoksen etukäteen, tai jätä molemmat tyhjiksi.",
+            "taxed": "Kululajin vero lisätään tähän kuluun.",
+            "includes_tax": "Valitse tämä, jos kirjoitat summan verollisena, niin kuin se lukee sopimuksessa tai laskussa."
+          }
+        },
+        "prediction": {
+          "title": "Hintaennuste",
+          "description": "Missä muodossa ennusteanturin hinnat ovat.",
+          "data": {
+            "prediction_multiplier": "Ennusteen kerroin",
+            "prediction_includes_tax": "Ennuste sisältää veron"
+          },
+          "data_description": {
+            "prediction_multiplier": "Kun hinta täytyy muuntaa esim. euroista senteiksi. Jos hintaa ei tarvitse muuntaa, jätä arvoksi 1.",
+            "prediction_includes_tax": "Valitse tämä, jos ennustettu hinta sisältää jo veron."
+          }
+        },
+        "window": {
+          "title": "Milloin voimassa",
+          "description": "Hinta on voimassa näiden kellonaikojen välillä valittuina päivinä ja kuukausina.",
+          "data": {
+            "start": "Alkaen",
+            "end": "Asti",
+            "weekdays": "Viikonpäivät",
+            "months": "Kuukaudet"
+          },
+          "data_description": {
+            "end": "Jos loppu on ennen alkua, aika jatkuu yli puolenyön, esimerkiksi 22.00–7.00. Sama aika molemmissa tarkoittaa koko vuorokautta.",
+            "weekdays": "Jätä tyhjäksi, niin kaikki päivät.",
+            "months": "Jätä tyhjäksi, niin kaikki kuukaudet."
+          }
+        },
+        "reconfigure": {
+          "title": "Muokkaa kulua",
+          "description": "Muutokset tulevat voimaan heti.",
+          "data": {
+            "name": "Nimi",
+            "element": "Kululaji",
+            "price": "Hinta",
+            "new_price": "Uusi hinta",
+            "price_from": "Uusi hinta alkaen",
+            "price_entity": "Hinta-anturi",
+            "multiplier": "Kerroin",
+            "addend": "Lisäys",
+            "fee_period": "Veloitusjakso",
+            "taxed": "Verollinen",
+            "includes_tax": "Hinta sisältää veron",
+            "prediction_entity": "Hintaennusteanturi",
+            "timing": "Milloin voimassa",
+            "consumption_entity": "Erillinen mittari",
+            "factor": "Muuntokerroin"
+          },
+          "data_description": {
+            "price_from": "Uusi hinta tulee voimaan tämän päivän alusta, kiinteä maksu ensimmäisestä jaksosta, joka alkaa tänä päivänä tai myöhemmin. Täytä molemmat tai jätä molemmat tyhjiksi.",
+            "includes_tax": "Valitse tämä, jos kirjoitat hinnan verollisena, niin kuin se lukee sopimuksessa tai laskussa.",
+            "prediction_entity": "Anturi, jossa on ennustettuja hintoja tiedossa olevia pidemmälle.",
+            "timing": "Muina aikoina tarkoittaa hintaa, joka on voimassa aina, kun mikään kululajin aikarajatuista hinnoista ei ole.",
+            "consumption_entity": "Jätä tyhjäksi, niin käytetään kohteen mittaria."
+          }
+        }
+      },
+      "error": {
+        "includes_untaxed": "Hinta voi sisältää veron vain, jos kulu on verollinen.",
+        "dated_incomplete": "Täytä sekä uusi hinta että sen päivä, tai jätä molemmat tyhjiksi."
+      },
+      "abort": {
+        "no_elements": "Lisää ensin kululaji. Jokainen kulu kuuluu johonkin kululajiin.",
+        "reconfigure_successful": "Tallennettu."
+      }
+    },
+    "cheapest_hours": {
+      "initiate_flow": {
+        "user": "Lisää halvimmat tunnit",
+        "reconfigure": "Muokkaa halvimpia tunteja"
+      },
+      "entry_type": "Halvimmat tunnit",
+      "step": {
+        "user": {
+          "title": "Halvimmat tunnit",
+          "description": "Etsii vuorokauden tai sen osan halvimmat tunnit, esimerkiksi astianpesukonetta tai lämminvesivaraajaa varten.",
+          "data": {
+            "name": "Nimi",
+            "hours": "Montako tuntia",
+            "in_a_row": "Peräkkäin",
+            "start": "Alkaen",
+            "end": "Asti"
+          },
+          "data_description": {
+            "name": "Esimerkiksi Astianpesukone.",
+            "in_a_row": "Ota tämä pois, jos laite voi pitää välillä taukoa, kuten lämminvesivaraaja. Silloin halvimmat ajat valitaan yksitellen hinta-anturin omissa jaksoissa, esimerkiksi 15 minuutin paloina.",
+            "start": "Tunnit etsitään näiden kellonaikojen väliltä. Ne valitaan, kun koko ajan hinnat ovat tiedossa.",
+            "end": "Jos loppu on ennen alkua, aika jatkuu yli puolenyön, esimerkiksi 22.00–7.00. Sama aika molemmissa tarkoittaa koko vuorokautta."
+          }
+        },
+        "reconfigure": {
+          "title": "Muokkaa halvimpia tunteja",
+          "description": "Muutokset tulevat voimaan heti.",
+          "data": {
+            "name": "Nimi",
+            "hours": "Montako tuntia",
+            "in_a_row": "Peräkkäin",
+            "start": "Alkaen",
+            "end": "Asti"
+          },
+          "data_description": {
+            "in_a_row": "Ota tämä pois, jos laite voi pitää välillä taukoa, kuten lämminvesivaraaja. Silloin halvimmat ajat valitaan yksitellen hinta-anturin omissa jaksoissa, esimerkiksi 15 minuutin paloina.",
+            "start": "Tunnit etsitään näiden kellonaikojen väliltä. Ne valitaan, kun koko ajan hinnat ovat tiedossa.",
+            "end": "Jos loppu on ennen alkua, aika jatkuu yli puolenyön, esimerkiksi 22.00–7.00. Sama aika molemmissa tarkoittaa koko vuorokautta."
+          }
+        }
+      },
+      "error": {
+        "too_long": "Näiden kellonaikojen välissä ei ole näin montaa tuntia."
+      },
+      "abort": {
+        "no_changing_price": "Lisää ensin kulu, jonka yksikköhinta tulee anturista. Tunnit valitaan sen tulevien hintojen mukaan.",
+        "reconfigure_successful": "Tallennettu."
+      }
+    }
+  },
+  "selector": {
+    "utility": {
+      "options": {
+        "electricity": "Sähkö",
+        "electricity_production": "Sähköntuotanto",
+        "water": "Vesi",
+        "gas": "Kaasu",
+        "district_heating": "Kaukolämpö",
+        "other": "Jokin muu"
+      }
+    },
+    "default_element": {
+      "options": {
+        "energy": "Energia",
+        "transfer": "Siirto",
+        "water": "Vesi",
+        "wastewater": "Jätevesi",
+        "gas": "Kaasu",
+        "basic_fee": "Perusmaksu",
+        "costs": "Kulut",
+        "sold_energy": "Myyty sähkö",
+        "production_transfer": "Tuotannon siirto"
+      }
+    },
+    "price_unit": {
+      "options": {
+        "currency": "Valuutta",
+        "hundredths": "Valuutan sadasosa"
+      }
+    },
+    "timing": {
+      "options": {
+        "always": "Aina",
+        "window": "Tiettyinä aikoina",
+        "other_times": "Muina aikoina"
+      }
+    },
+    "period": {
+      "options": {
+        "hour": "Tunti",
+        "day": "Päivä",
+        "week": "Viikko",
+        "month": "Kuukausi",
+        "year": "Vuosi"
+      }
+    },
+    "fee_period": {
+      "options": {
+        "day": "Päivä",
+        "month": "Kuukausi",
+        "year": "Vuosi"
+      }
+    },
+    "weekday": {
+      "options": {
+        "0": "Maanantai",
+        "1": "Tiistai",
+        "2": "Keskiviikko",
+        "3": "Torstai",
+        "4": "Perjantai",
+        "5": "Lauantai",
+        "6": "Sunnuntai"
+      }
+    },
+    "month": {
+      "options": {
+        "1": "Tammikuu",
+        "2": "Helmikuu",
+        "3": "Maaliskuu",
+        "4": "Huhtikuu",
+        "5": "Toukokuu",
+        "6": "Kesäkuu",
+        "7": "Heinäkuu",
+        "8": "Elokuu",
+        "9": "Syyskuu",
+        "10": "Lokakuu",
+        "11": "Marraskuu",
+        "12": "Joulukuu"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cheapest_now": { "name": "{name}, halvimmat tunnit nyt" }
+    },
+    "sensor": {
+      "cheapest_start": { "name": "{name}, halvimmat tunnit alkavat" },
+      "site_tax_hour": { "name": "Verot tällä tunnilla" },
+      "site_tax_day": { "name": "Verot tänään" },
+      "site_tax_week": { "name": "Verot tällä viikolla" },
+      "site_tax_month": { "name": "Verot tässä kuussa" },
+      "site_tax_year": { "name": "Verot tänä vuonna" },
+      "site_total_hour": { "name": "Yhteensä tällä tunnilla" },
+      "site_total_day": { "name": "Yhteensä tänään" },
+      "site_total_week": { "name": "Yhteensä tällä viikolla" },
+      "site_total_month": { "name": "Yhteensä tässä kuussa" },
+      "site_total_year": { "name": "Yhteensä tänä vuonna" },
+      "element_usage_hour": { "name": "{name}, kulutus ilman veroja tällä tunnilla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_day": { "name": "{name}, kulutus ilman veroja tänään", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_week": { "name": "{name}, kulutus ilman veroja tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_month": { "name": "{name}, kulutus ilman veroja tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_year": { "name": "{name}, kulutus ilman veroja tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_with_tax_hour": { "name": "{name}, kulutus veroineen tällä tunnilla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_with_tax_day": { "name": "{name}, kulutus veroineen tänään", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_with_tax_week": { "name": "{name}, kulutus veroineen tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_with_tax_month": { "name": "{name}, kulutus veroineen tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_usage_with_tax_year": { "name": "{name}, kulutus veroineen tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_tax_hour": { "name": "{name}, verot tällä tunnilla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_tax_day": { "name": "{name}, verot tänään", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_tax_week": { "name": "{name}, verot tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_tax_month": { "name": "{name}, verot tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_tax_year": { "name": "{name}, verot tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_total_hour": { "name": "{name} yhteensä tällä tunnilla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_total_day": { "name": "{name} yhteensä tänään", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_total_week": { "name": "{name} yhteensä tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_total_month": { "name": "{name} yhteensä tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "element_total_year": { "name": "{name} yhteensä tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "item_hour": { "name": "{name} tällä tunnilla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "item_day": { "name": "{name} tänään", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "item_week": { "name": "{name} tällä viikolla", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "item_month": { "name": "{name} tässä kuussa", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "item_year": { "name": "{name} tänä vuonna", "state_attributes": { "negative_value": { "name": "Negatiivisena" } } },
+      "site_price": {
+        "name": "Hinta nyt",
+        "state_attributes": { "prices_today": { "name": "Hinnat tänään" }, "prices_tomorrow": { "name": "Hinnat huomenna" } }
+      },
+      "element_price": {
+        "name": "{name}, hinta nyt",
+        "state_attributes": { "prices_today": { "name": "Hinnat tänään" }, "prices_tomorrow": { "name": "Hinnat huomenna" } }
+      }
+    }
+  }
+}
