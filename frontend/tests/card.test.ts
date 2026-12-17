@@ -798,6 +798,26 @@ describe("the card", () => {
         expect(closed).toBe(2);
     });
 
+    it("keeps a line's open dialog over a failure", async () => {
+        let gone = false;
+        const element = await card(
+            { layout: "line" },
+            hass([], () => {
+                if (gone) throw { code: "not_found" };
+                return site();
+            }),
+        );
+        const dialog = element.shadowRoot!.querySelector("dialog")!;
+        dialog.showModal = () => dialog.setAttribute("open", "");
+        all(element, ".look-line")[0].click();
+        gone = true;
+        await (element as unknown as { read(): Promise<void> }).read();
+        await element.updateComplete;
+        expect(text(element, "ha-card")).toBe("Site not found");
+        expect(element.shadowRoot!.querySelector("dialog")).toBe(dialog);
+        expect(dialog.hasAttribute("open")).toBe(true);
+    });
+
     it("shows the site's name as its title unless it has one, and none for a space", async () => {
         expect(text(await card({ title: "Electricity" }), ".look-title")).toBe("Electricity");
         expect(text(await card({ title: " " }), ".look-title")).toBe("");

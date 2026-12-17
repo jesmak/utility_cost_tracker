@@ -462,6 +462,42 @@ describe("the price card", () => {
         expect(await saved({ show_chart: false }, { shown: [...without, "show_chart"] })).not.toHaveProperty("prediction_start");
     });
 
+    it("says what keeps it from showing its site, under only the header its settings give", async () => {
+        const gone = () => {
+            throw { code: "not_found" };
+        };
+        const icon = (card: UtilityPriceCard) => all(card, ".look-message ha-icon")[0].getAttribute("icon");
+        const empty = await show({ site: undefined });
+        expect([icon(empty), text(empty, ".look-message")]).toEqual(["mdi:cog-outline", "Select a site in the card's settings"]);
+        const missing = await show({}, gone);
+        expect([icon(missing), text(missing, ".look-message")]).toEqual(["mdi:help-circle-outline", "Site not found"]);
+        expect(all(missing, "ha-card > *")).toHaveLength(1);
+        const headed = await show({ title: "Prices", icon: "mdi:home" }, gone);
+        expect(all(headed, "ha-card > *").map((part) => part.classList[0])).toEqual(["look-header", "look-message"]);
+        expect(text(headed, ".look-header")).toBe("Prices");
+        const line = await show({ layout: "line", title: "Prices" }, gone);
+        expect(text(line, "ha-card")).toBe("Site not found");
+        expect(all(line, ".look-line .look-beside")).toHaveLength(1);
+    });
+
+    it("keeps the prices it has read over a failure that passes", async () => {
+        let code: string | undefined;
+        const card = await show({}, () => {
+            if (code) throw { code };
+            return rows();
+        });
+        const again = async (next: string) => {
+            code = next;
+            await (card as unknown as { read(): Promise<void> }).read();
+            await card.updateComplete;
+        };
+        await again("not_loaded");
+        expect(all(card, ".look-message")).toHaveLength(0);
+        expect(text(card, ".big")).toBe("15.00 c/kWh");
+        await again("not_found");
+        expect(text(card, ".look-message")).toBe("Site not found");
+    });
+
     it("says when the site has no prices, and refuses settings it can't use", async () => {
         const none = () => ({ known: [], ahead: [], predicted: [] });
         expect(text(await show({}, none), ".look-message")).toBe("The site's prices are not available right now");
