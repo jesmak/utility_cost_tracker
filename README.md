@@ -632,25 +632,20 @@ actions:
 
 ## Upgrading from 1.x
 
-The sensors, the statistics and the sites carry over as they are. Only the cards change, and a card with an option that
-is gone shows an error naming it until the option is removed.
+The sensors, the statistics and the sites carry over as they are. Only the cost card changes, and a card with an option
+that is gone shows an error naming it until the option is removed.
 
-| Removed                          | Instead                                                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `height_mode: fixed`             | `height` alone, or `rows`                                                                                         |
-| `height_mode: max`, `max_height` | `list_rows`, which limits the cost card's bill. The price card has its charts' `chart_rows` and `prediction_rows` |
-| `row_step`                       | nothing, as the cards always end on whole rows                                                                    |
-| `scroll_indicator`               | nothing, as a bill that scrolls always has a fade and a scrollbar                                                 |
-| `show_tiles: false`              | `show_cheapest`, `show_mean` and `show_dearest`, each `false`                                                     |
+| Removed                          | Instead                                                           |
+| -------------------------------- | ----------------------------------------------------------------- |
+| `height_mode: fixed`             | `height` alone, or `rows`                                         |
+| `height_mode: max`, `max_height` | `list_rows`, which limits the height of the bill                  |
+| `row_step`                       | nothing, as the cards always end on whole rows                    |
+| `scroll_indicator`               | nothing, as a bill that scrolls always has a fade and a scrollbar |
 
 A cost card that had the period switch, the arrows, the estimate and the bill off fits `layout: compact`, which is made
 for that.
 
-Some defaults have changed too.
-
-- The cost card shows the share bar. `show_share: false` takes it away.
-- The price card shows 24 hours ahead rather than all that is known. `hours_future: 48` shows up to two days.
-- The cheapest and the most expensive price, and the average, are from the hours the chart shows.
+The card shows the share bar by default now. `show_share: false` takes it away.
 
 ## Data
 
