@@ -305,7 +305,7 @@ class Tracker:
             self._keep_prices()
         finally:
             self._refreshing = False
-        self._notify()
+        self._notify(self._clock_listeners)
         if self._stale:
             self._stale = False
             self._refresh_spot()
@@ -395,14 +395,21 @@ class Tracker:
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         entity_id = event.data["entity_id"]
         if entity_id in self._forecast_sources:
+            # A forecast is in the attributes, so a change of them alone may bring a new one.
             self._refresh_spot()
+        old, new = event.data["old_state"], event.data["new_state"]
+        if old is not None and new is not None and old.state == new.state:
+            return
         if entity_id in self.site.sources():
-            value = number(event.data["new_state"])
+            value = number(new)
             if value is not None:
                 # Saved even when nothing was priced, as the reading is where the next change is counted from.
                 self.ledger.read(entity_id, value, dt_util.now(), self.sensor_price)
                 self._changed()
-        self._notify()
+                self._notify(self._listeners)
+        else:
+            # A price sensor's state is its price now.
+            self._notify(self._clock_listeners)
 
     def _awaits_tomorrow(self) -> bool:
         """Whether Nord Pool may have published tomorrow's prices, which aren't here yet."""
@@ -421,10 +428,8 @@ class Tracker:
             self._refresh_spot()
         if self.ledger.roll(dt_util.as_local(moment)):
             self._changed()
-            self._notify()
-        else:
-            for listener in list(self._clock_listeners):
-                listener()
+            self._notify(self._listeners)
+        self._notify(self._clock_listeners)
 
     def _changed(self) -> None:
         """Save the ledger, and write the hours that have ended into the long-term statistics."""
@@ -432,6 +437,6 @@ class Tracker:
         self.ledger.closed.clear()
         self._store.async_delay_save(self.ledger.dump, SAVE_DELAY)
 
-    def _notify(self) -> None:
-        for listener in self._listeners + self._clock_listeners:
+    def _notify(self, listeners: list[Callable[[], None]]) -> None:
+        for listener in list(listeners):
             listener()

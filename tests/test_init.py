@@ -59,10 +59,10 @@ async def test_counts_each_part_and_the_totals(hass: HomeAssistant, entry: MockC
     registry = er.async_get(hass)
     assert registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_basic_day") is None
     assert registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_basic_hour") is None
-    assert sensor(hass, f"{id_}_energy_usage_with_tax_day") == pytest.approx(0.41 * 1.255)
-    assert sensor(hass, f"{id_}_transfer_total_month") == pytest.approx((0.08 + 10.0) * 1.255)
-    assert sensor(hass, f"{id_}_total_month") == pytest.approx((0.41 + 0.08 + 10.0) * 1.255)
-    assert sensor(hass, f"{id_}_tax_day") == pytest.approx((0.41 + 0.08) * 0.255)
+    assert sensor(hass, f"{id_}_energy_usage_with_tax_day") == pytest.approx(0.41 * 1.255, abs=1e-4)
+    assert sensor(hass, f"{id_}_transfer_total_month") == pytest.approx((0.08 + 10.0) * 1.255, abs=1e-4)
+    assert sensor(hass, f"{id_}_total_month") == pytest.approx((0.41 + 0.08 + 10.0) * 1.255, abs=1e-4)
+    assert sensor(hass, f"{id_}_tax_day") == pytest.approx((0.41 + 0.08) * 0.255, abs=1e-4)
     # The site types its prices in hundredths, so its price sensors show them in hundredths too.
     assert sensor(hass, f"{id_}_price") == pytest.approx((20.5 + 4.0) * 1.255)
     price = hass.states.get(er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{id_}_price"))
@@ -90,6 +90,54 @@ async def test_an_unavailable_meter_and_a_reload_count_nothing_twice(
 
     assert sensor(hass, f"{entry.entry_id}_margin_month") == pytest.approx(0.005)
     assert sensor(hass, f"{entry.entry_id}_basic_month") == pytest.approx(10.0)
+
+
+async def test_a_meter_writes_only_the_costs_and_only_when_its_reading_changes(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    # Off the minute, so the clock's tick writes nothing in between.
+    freezer.move_to(datetime(2026, 11, 25, 12, 0, 20, tzinfo=TZ))
+    hass.states.async_set(SPOT, "0.2")
+    await meter(hass, 1000)
+    await setup(hass, entry)
+    await meter(hass, 1001)
+    registry = er.async_get(hass)
+    cost = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_total_month")
+    price = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_price")
+    written = {entity_id: hass.states.get(entity_id).last_reported for entity_id in (cost, price)}
+
+    freezer.tick(1)
+    hass.states.async_set(METER, "1001", {"unit_of_measurement": "kWh", "friendly_name": "Meter"})
+    await hass.async_block_till_done()
+    assert hass.states.get(cost).last_reported == written[cost]
+
+    await meter(hass, 1002)
+    assert hass.states.get(cost).last_reported != written[cost]
+    assert hass.states.get(price).last_reported == written[price]
+
+
+async def test_a_cost_that_changes_past_the_fourth_decimal_writes_no_new_state(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(datetime(2026, 11, 25, 12, 0, 20, tzinfo=TZ))
+    hass.states.async_set(SPOT, "0.2")
+    await meter(hass, 1000)
+    await setup(hass, entry)
+    await meter(hass, 1001)
+    registry = er.async_get(hass)
+    costs = [
+        registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}")
+        for key in ("total_month", "energy_total_month", "spot_month")
+    ]
+    written = {entity_id: hass.states.get(entity_id).last_updated for entity_id in costs}
+
+    freezer.tick(1)
+    # A hundred-thousandth of a kWh, a few millionths of a euro.
+    await meter(hass, 1001.00001)
+    assert {entity_id: hass.states.get(entity_id).last_updated for entity_id in costs} == written
+
+    await meter(hass, 1001.001)
+    assert all(hass.states.get(entity_id).last_updated != written[entity_id] for entity_id in costs)
 
 
 async def test_continues_from_storage_and_counts_what_came_while_it_was_away(
@@ -190,12 +238,12 @@ async def test_an_income_element_s_sensors_show_it_positive_and_every_part_s_neg
     assert sensor(hass, f"{id_}_energy_usage_day") == pytest.approx(income)
     registry = er.async_get(hass)
     state = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_energy_total_day"))
-    assert state.attributes["negative_value"] == pytest.approx(-income * 1.255)
+    assert state.attributes["negative_value"] == pytest.approx(-income * 1.255, abs=1e-4)
     spot = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_spot_day"))
     assert spot.attributes["negative_value"] == pytest.approx(-2 * 20 * 0.01)
     # A cost element's sensors have it too, and the site's total, which is the sum of both sides, doesn't.
     transfer = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_transfer_total_day"))
-    assert transfer.attributes["negative_value"] == pytest.approx(-0.08 * 1.255)
+    assert transfer.attributes["negative_value"] == pytest.approx(-0.08 * 1.255, abs=1e-4)
     total = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_total_day"))
     assert "negative_value" not in total.attributes
-    assert sensor(hass, f"{id_}_total_day") == pytest.approx((0.08 - income) * 1.255)
+    assert sensor(hass, f"{id_}_total_day") == pytest.approx((0.08 - income) * 1.255, abs=1e-4)

@@ -880,7 +880,10 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
         if (event.pointerType === "touch") {
             return;
         }
-        this.hovered = { index: Math.floor(alongBars(event) * count), touch: false };
+        const index = Math.floor(alongBars(event) * count);
+        if (index !== this.hovered?.index || this.hovered.touch) {
+            this.hovered = { index, touch: false };
+        }
     }
 
     /** A press on a bar opens its period. A finger has no hover, so its first press shows the popup and the second opens. */

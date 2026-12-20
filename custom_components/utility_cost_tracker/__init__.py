@@ -27,7 +27,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: UtilityCostConfigEntry) -> bool:
-    await async_add_card_resource(hass)
+    # Once a start, not once a site, so a resource set in YAML is warned about once. Marked only once it is done,
+    # so a site set up after a failure tries again.
+    if not hass.data.setdefault(DOMAIN, {}).get("card_resource"):
+        await async_add_card_resource(hass)
+        hass.data[DOMAIN]["card_resource"] = True
     tracker = Tracker(hass, entry)
     await tracker.async_start()
     entry.runtime_data = tracker
@@ -49,6 +53,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: UtilityCostConfigEntry)
     # The card stays for as long as there is a site to show.
     if not hass.config_entries.async_entries(DOMAIN):
         await async_remove_card_resource(hass)
+        hass.data.get(DOMAIN, {}).pop("card_resource", None)
 
 
 async def async_update_listener(hass: HomeAssistant, entry: UtilityCostConfigEntry) -> None:

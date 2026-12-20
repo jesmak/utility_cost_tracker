@@ -382,6 +382,19 @@ describe("the price card", () => {
         }
     });
 
+    it("isn't drawn again while the pointer moves along the same bar", async () => {
+        const card = await show({ hours_future: 6 });
+        const plot = card.renderRoot.querySelector<HTMLElement>(".ahead .plot")!;
+        plot.getBoundingClientRect = () => ({ left: 0, width: 56 }) as DOMRect;
+        plot.dispatchEvent(new PointerEvent("pointermove", { clientX: 1.5, pointerType: "mouse" }));
+        await card.updateComplete;
+        const drawn = vi.spyOn(card as unknown as { render: () => unknown }, "render");
+        plot.dispatchEvent(new PointerEvent("pointermove", { clientX: 1.6, pointerType: "mouse" }));
+        await card.updateComplete;
+        expect(drawn).not.toHaveBeenCalled();
+        expect(text(card, ".tip")).toContain("Total");
+    });
+
     it("says nothing of a prediction for a bar from before the first one", async () => {
         const card = await show({}, () => ({ ...rows(), predicted: rows().predicted.slice(15) }));
         const plot = card.renderRoot.querySelector<HTMLElement>(".known .plot")!;

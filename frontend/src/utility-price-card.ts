@@ -943,7 +943,9 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
     private point(event: PointerEvent, chart: ChartName, slots: Slot[], from: number, to: number): void {
         const at = from + alongBars(event) * (to - from);
         const slot = slotAt(slots, at);
-        this.pointed = slot && { chart, start: slot.start };
+        if (slot?.start !== this.pointed?.start || chart !== this.pointed?.chart) {
+            this.pointed = slot && { chart, start: slot.start };
+        }
     }
 
     // ---- Texts ----

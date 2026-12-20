@@ -523,6 +523,19 @@ describe("the card", () => {
         ]);
     });
 
+    it("isn't drawn again while the pointer moves along the same bar", async () => {
+        const element = await card({ show_estimate: false });
+        const plot = all(element, ".bars")[0];
+        plot.getBoundingClientRect = () => ({ left: 0, width: 300 }) as DOMRect;
+        plot.dispatchEvent(new MouseEvent("pointermove", { clientX: 1 }));
+        await settled(element);
+        const drawn = vi.spyOn(element as unknown as { render: () => unknown }, "render");
+        plot.dispatchEvent(new MouseEvent("pointermove", { clientX: 2 }));
+        await settled(element);
+        expect(drawn).not.toHaveBeenCalled();
+        expect(text(element, ".tip b")).toBe("Sun, 11/1");
+    });
+
     it("tells what a bar holds under the pointer, and opens the bar's own period when it is pressed", async () => {
         const element = await card({ show_estimate: false });
         const plot = all(element, ".bars")[0];

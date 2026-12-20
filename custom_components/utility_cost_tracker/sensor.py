@@ -74,7 +74,7 @@ class SiteCost(CostSensor):
     @property
     def native_value(self) -> float:
         totals = self._tracker.ledger.totals(self._period)
-        return totals.tax if self._value == "tax" else totals.total
+        return round(totals.tax if self._value == "tax" else totals.total, 4)
 
 
 class PartCost(CostSensor):
@@ -97,7 +97,7 @@ class ElementCost(PartCost):
 
     @property
     def native_value(self) -> float:
-        return self._tracker.ledger.totals(self._period).elements[self._element_id][self._value]
+        return round(self._tracker.ledger.totals(self._period).elements[self._element_id][self._value], 4)
 
 
 class ItemCost(PartCost):
@@ -110,7 +110,7 @@ class ItemCost(PartCost):
 
     @property
     def native_value(self) -> float:
-        return self._tracker.ledger.totals(self._period).items[self._item_id]
+        return round(self._tracker.ledger.totals(self._period).items[self._item_id], 4)
 
 
 class PriceSensor(TrackerSensor):

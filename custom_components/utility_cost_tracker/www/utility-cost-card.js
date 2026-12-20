@@ -4756,7 +4756,9 @@ var UtilityPriceCard = class extends SiteCard {
   point(event, chart, slots, from, to) {
     const at = from + alongBars(event) * (to - from);
     const slot = slotAt(slots, at);
-    this.pointed = slot && { chart, start: slot.start };
+    if (slot?.start !== this.pointed?.start || chart !== this.pointed?.chart) {
+      this.pointed = slot && { chart, start: slot.start };
+    }
   }
   // ---- Texts ----
   price(shown2, value) {
@@ -5727,7 +5729,10 @@ var UtilityCostCard = class extends SiteCard {
     if (event.pointerType === "touch") {
       return;
     }
-    this.hovered = { index: Math.floor(alongBars(event) * count), touch: false };
+    const index = Math.floor(alongBars(event) * count);
+    if (index !== this.hovered?.index || this.hovered.touch) {
+      this.hovered = { index, touch: false };
+    }
   }
   /** A press on a bar opens its period. A finger has no hover, so its first press shows the popup and the second opens. */
   press(index, open) {

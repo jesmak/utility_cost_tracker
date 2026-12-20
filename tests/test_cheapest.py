@@ -195,6 +195,35 @@ async def test_the_entities_over_a_night_whose_first_hours_the_source_no_longer_
     assert shown(hass, entry, "dishwasher") == ("on", start)
 
 
+@pytest.mark.usefixtures("helsinki", "entity_registry_enabled_by_default")
+async def test_a_new_price_writes_the_prices_and_the_cheapest_hours_and_not_the_costs(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = with_searches(entry, searching("dishwasher", "Dishwasher"))
+    # Off the minute, so the clock's tick writes nothing in between.
+    freezer.move_to(at(2026, 12, 2, 12, 0, 20))
+    forecast = {"prices_today": spot_day(at(2026, 12, 2)), "prices_tomorrow": spot_day(at(2026, 12, 3), 3)}
+    hass.states.async_set(SPOT, "0.1", forecast)
+    await setup(hass, entry)
+    registry = er.async_get(hass)
+    written = {
+        key: registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}")
+        for platform, key in (
+            ("sensor", "price"),
+            ("sensor", "total_month"),
+            ("binary_sensor", "dishwasher_now"),
+            ("sensor", "dishwasher_start"),
+        )
+    }
+    before = {key: hass.states.get(entity_id).last_reported for key, entity_id in written.items()}
+
+    freezer.tick(1)
+    hass.states.async_set(SPOT, "0.2", forecast)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    after = {key: hass.states.get(entity_id).last_reported for key, entity_id in written.items()}
+    assert {key for key in written if after[key] != before[key]} == {"price", "dishwasher_now", "dishwasher_start"}
+
+
 @pytest.mark.usefixtures("helsinki")
 async def test_a_reload_keeps_the_entities_and_a_removed_search_takes_its_own(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry = with_searches(entry, searching("dishwasher", "Dishwasher"), searching("dryer", "Dryer"))
