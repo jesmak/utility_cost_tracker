@@ -217,6 +217,11 @@ class Tracker:
         await self._store.async_save(self.ledger.dump())
         await self._prices_store.async_save(self.prices.dump())
 
+    def renamed(self, old: str, new: str) -> None:
+        """Keep a meter's last reading when its ID changes, as the next change is counted from it."""
+        if old in self.ledger.readings:
+            self.ledger.readings[new] = self.ledger.readings.pop(old)
+
     async def async_remove(self) -> None:
         await self._store.async_remove()
         await self._prices_store.async_remove()

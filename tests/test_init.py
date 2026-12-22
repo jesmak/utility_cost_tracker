@@ -247,3 +247,31 @@ async def test_an_income_element_s_sensors_show_it_positive_and_every_part_s_neg
     total = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{id_}_total_day"))
     assert "negative_value" not in total.attributes
     assert sensor(hass, f"{id_}_total_day") == pytest.approx((0.08 - income) * 1.255, abs=1e-4)
+
+
+async def test_renamed_entities_are_followed_and_nothing_used_is_missed(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(datetime(2026, 11, 25, 12, 0, tzinfo=TZ))
+    registry = er.async_get(hass)
+    for entity_id in (METER, SPOT):
+        object_id = entity_id.split(".")[1]
+        registry.async_get_or_create("sensor", "test", object_id, suggested_object_id=object_id)
+    hass.states.async_set(SPOT, "0.2")
+    await meter(hass, 1000)
+    await setup(hass, entry)
+    await meter(hass, 1001)
+
+    registry.async_update_entity(METER, new_entity_id="sensor.renamed_meter")
+    hass.states.async_remove(METER)
+    registry.async_update_entity(SPOT, new_entity_id="sensor.renamed_price")
+    hass.states.async_remove(SPOT)
+    hass.states.async_set("sensor.renamed_price", "0.3")
+    await hass.async_block_till_done()
+    assert entry.data["consumption_entity"] == "sensor.renamed_meter"
+    assert entry.subentries["spot"].data["price_entity"] == "sensor.renamed_price"
+
+    # The first reading under the new ID is counted from the last one under the old.
+    hass.states.async_set("sensor.renamed_meter", "1003", {"unit_of_measurement": "kWh"})
+    await hass.async_block_till_done()
+    assert sensor(hass, f"{entry.entry_id}_spot_day") == pytest.approx(1 * 0.2 + 2 * 0.3)
