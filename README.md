@@ -49,8 +49,8 @@ at the prices in force then.
 
 ### With the Marketplace
 
-1. Open Settings › Marketplace, choose Add from link and paste `https://github.com/jesmak/utility_cost_tracker`
-2. Open Utility cost tracker in the Marketplace and choose Install
+1. Open Settings › Marketplace and search for Utility cost tracker
+2. Open it and choose Install
 3. Restart Home Assistant
 4. In Settings, open Devices & services, add an integration and choose Utility cost tracker
 5. Refresh your browser to make the utility cost and utility price cards usable and visible in the card picker
@@ -721,6 +721,6 @@ MIT, see [LICENSE](LICENSE).
 [release-date-shield]: https://img.shields.io/github/release-date/jesmak/utility_cost_tracker?style=for-the-badge
 [releases]: https://github.com/jesmak/utility_cost_tracker/releases
 [downloads-shield]: https://img.shields.io/github/downloads/jesmak/utility_cost_tracker/total.svg?style=for-the-badge
-[marketplace-shield]: https://img.shields.io/badge/Marketplace-Custom-orange.svg?style=for-the-badge
+[marketplace-shield]: https://img.shields.io/badge/Marketplace-Default-green.svg?style=for-the-badge
 [marketplace]: https://my.home-assistant.io/redirect/marketplace_repository/?owner=jesmak&repository=utility_cost_tracker&category=integration
 [license-shield]: https://img.shields.io/github/license/jesmak/utility_cost_tracker.svg?style=for-the-badge
