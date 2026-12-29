@@ -158,6 +158,20 @@ async def test_continues_from_storage_and_counts_what_came_while_it_was_away(
     assert sensor(hass, f"{entry.entry_id}_margin_month") == pytest.approx(3 * 0.005)
 
 
+async def test_a_meter_that_reports_all_the_time_is_still_saved(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory, hass_storage: dict
+) -> None:
+    freezer.move_to(datetime(2026, 11, 25, 12, 0, 20, tzinfo=TZ))
+    hass.states.async_set(SPOT, "0.2")
+    await meter(hass, 1000)
+    await setup(hass, entry)
+    for tenth in range(1, 10):
+        freezer.tick(10)
+        async_fire_time_changed(hass)
+        await meter(hass, 1000 + tenth / 10)
+    assert hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["readings"][METER] > 1000
+
+
 async def test_a_new_day_and_month_start_at_midnight_and_the_monthly_fee_comes_with_the_month(
     hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:

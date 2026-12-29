@@ -169,6 +169,7 @@ class Tracker:
         # still have the hours before midnight of a window that runs over it.
         self.searches = searches_of(entry)
         self._totals: list[Slot] = []
+        self._saves_waiting: set[Store[dict[str, Any]]] = set()
         self._listeners: list[Callable[[], None]] = []
         self._clock_listeners: list[Callable[[], None]] = []
         self._unsubscribe: list[CALLBACK_TYPE] = []
@@ -276,7 +277,7 @@ class Tracker:
             self.prices.add_predicted(self.predicted(), now)
         self.prices.prune(now)
         self._totals = total_slots(self.prices.slots())
-        self._prices_store.async_delay_save(self.prices.dump, SAVE_DELAY)
+        self._save(self._prices_store, self.prices.dump)
 
     @callback
     def _refresh_spot(self) -> None:
@@ -440,7 +441,17 @@ class Tracker:
         """Save the ledger, and write the hours that have ended into the long-term statistics."""
         async_write(self.hass, self.entry, self.ledger.closed)
         self.ledger.closed.clear()
-        self._store.async_delay_save(self.ledger.dump, SAVE_DELAY)
+        self._save(self._store, self.ledger.dump)
+
+    def _save(self, store: Store[dict[str, Any]], dump: Callable[[], dict[str, Any]]) -> None:
+        def dumped() -> dict[str, Any]:
+            self._saves_waiting.discard(store)
+            return dump()
+
+        # A call would put a save already waiting off again, and a meter may report more often than the delay is long.
+        if store not in self._saves_waiting:
+            self._saves_waiting.add(store)
+            store.async_delay_save(dumped, SAVE_DELAY)
 
     def _notify(self, listeners: list[Callable[[], None]]) -> None:
         for listener in list(listeners):
