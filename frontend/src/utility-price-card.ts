@@ -191,7 +191,8 @@ export class UtilityPriceCard extends SiteCard<UtilityPriceCardConfig> {
         if (config.stretch_minutes !== this.config?.stretch_minutes) {
             this.length = undefined;
         }
-        this.config = config;
+        // YAML reads a title such as 2026 as a number.
+        this.config = config.title == null ? config : { ...config, title: String(config.title) };
     }
 
     public connectedCallback(): void {

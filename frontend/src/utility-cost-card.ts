@@ -108,7 +108,8 @@ export class UtilityCostCard extends SiteCard<UtilityCostCardConfig> {
             this.pricesAsked = 0;
             this.statistics.clear();
         }
-        this.config = config;
+        // YAML reads a title such as 2026 as a number.
+        this.config = config.title == null ? config : { ...config, title: String(config.title) };
     }
 
     public connectedCallback(): void {

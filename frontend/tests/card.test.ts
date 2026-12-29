@@ -811,6 +811,21 @@ describe("the card", () => {
         expect(closed).toBe(2);
     });
 
+    it("keeps the whole card open when a press in it ends beside it", async () => {
+        const element = await card({ layout: "line" }, hass());
+        all(element, ".look-line")[0].click();
+        const dialog = element.shadowRoot!.querySelector("dialog")!;
+        expect(dialog.open).toBe(true);
+        const press = (target: Element, clientX: number) =>
+            target.dispatchEvent(new PointerEvent("pointerdown", { clientX, bubbles: true }));
+        press(dialog.firstElementChild!, 0);
+        dialog.dispatchEvent(new MouseEvent("click", { clientX: 50 }));
+        expect(dialog.open).toBe(true);
+        press(dialog, 50);
+        dialog.dispatchEvent(new MouseEvent("click", { clientX: 50 }));
+        expect(dialog.open).toBe(false);
+    });
+
     it("keeps a line's open dialog over a failure", async () => {
         let gone = false;
         const element = await card(
@@ -834,6 +849,10 @@ describe("the card", () => {
     it("shows the site's name as its title unless it has one, and none for a space", async () => {
         expect(text(await card({ title: "Electricity" }), ".look-title")).toBe("Electricity");
         expect(text(await card({ title: " " }), ".look-title")).toBe("");
+    });
+
+    it("shows a title given as a number", async () => {
+        expect(text(await card({ title: 2026 as unknown as string }), ".look-title")).toBe("2026");
     });
 
     it("divides the room left over between its own parts, whatever another card puts among them", async () => {

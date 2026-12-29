@@ -11,7 +11,7 @@ import { dateFormat, numberFormat } from "./format";
 import type { EntityRegistryEntry, HomeAssistant } from "./hass";
 import { gridRows, heightStyle, removedOptions, validHeight, validListRows, validRows } from "./list-size";
 import { browserLanguage, translate } from "./localize/localize";
-import { fitSegments, lineRest, markBar, measureLine, placeDialog, problem } from "./look";
+import { closeBeside, fitSegments, lineRest, markBar, measureLine, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import { drawnScale, fitLegend } from "./plot";
 import { CHART_ROWS, rowsFor, spread, validChartRows, wholeRowsFor } from "./size";
@@ -221,7 +221,8 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
                           class="look-dialog"
                           aria-label=${this.heading() || nothing}
                           @close=${this.dialogClosed}
-                          @click=${this.dialogClick}
+                          @pointerdown=${closeBeside}
+                          @click=${closeBeside}
                       ></dialog>`
                     : nothing
             }`;
@@ -356,16 +357,6 @@ export abstract class SiteCard<Config extends SiteCardConfig> extends LitElement
         this.renderRoot.querySelector("dialog")?.replaceChildren();
         this.inner = undefined;
         this.renderRoot.querySelector<HTMLElement>(".look-line")?.focus();
-    };
-
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    private readonly dialogClick = (event: MouseEvent): void => {
-        const dialog = event.currentTarget as HTMLDialogElement;
-        const box = dialog.getBoundingClientRect();
-        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
-        if (event.target === dialog && outside) {
-            dialog.close();
-        }
     };
 
     private pressed(event: KeyboardEvent, act: () => void): void {
